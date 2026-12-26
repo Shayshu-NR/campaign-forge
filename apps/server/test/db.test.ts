@@ -15,13 +15,13 @@ it('upgrades a 0.1 SQLite database in place', async () => {
   old.prepare('INSERT INTO users VALUES (?, ?, ?, ?)').run('u1', 'Morgan', await hashPassword('correct horse'), 1);
   old.close();
 
-  const { app } = await buildApp({ database: file });
+  const { app } = await buildApp({ database: file, assetsDir: dir });
   const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'morgan', password: 'correct horse' } });
   expect(login.statusCode).toBe(200);
   expect(login.json().user).toEqual({ id: 'u1', username: 'Morgan', isAdmin: true }); // the oldest account becomes the admin
   await app.close();
   // Opening it again must not re-run migrations.
-  const again = await buildApp({ database: file });
+  const again = await buildApp({ database: file, assetsDir: dir });
   await again.app.close();
   rmSync(dir, { recursive: true });
 });

@@ -197,3 +197,22 @@ label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--i
   .topbar { height: auto; min-height: var(--bar); flex-wrap: wrap; padding: 8px 12px; }
   .field { grid-template-columns: 1fr 1fr auto; }
 }
+
+/* Vision, drawings and the ruler */
+path.grid-line { stroke-width: 1; }
+.dim { fill: #0b1a2c; opacity: 0.55; pointer-events: none; }
+.dim.gm { opacity: 0.22; }
+.light-ring { fill: #ffd166; opacity: 0.08; stroke: #ffd166; stroke-opacity: 0.5; stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.drawing { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.drawing-text { font-family: var(--display); font-weight: 700; paint-order: stroke; stroke: var(--blueprint); stroke-width: 0.08; pointer-events: none; }
+.drawing.erasable, .drawing-text.erasable { pointer-events: stroke; cursor: pointer; stroke-width: 6; }
+.drawing-text.erasable { pointer-events: auto; stroke-width: 0.08; }
+.ruler { pointer-events: none; }
+.ruler line { stroke: #ffd166; stroke-width: 2.5; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.ruler circle { fill: #ffd166; }
+.ruler text { fill: #ffd166; text-anchor: middle; font-family: var(--display); font-weight: 700; paint-order: stroke; stroke: #0b1a2c; stroke-width: 0.1; }
+label.inline { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto; }
+.map-admin[open] { width: 380px; }
+.map-admin details { border-top: 1px solid var(--rule); padding-top: 6px; }
+label.file-button { display: inline-flex; flex-direction: row; flex: 0 0 auto; font-size: inherit; color: var(--ink); }
+.board-foot { max-height: 46%; overflow: auto; flex: 0 0 auto; }

@@ -58,8 +58,29 @@ export interface GridMap {
   fogEnabled: boolean;
   /** Revealed cells as "x,y" keys. Only meaningful when fogEnabled. */
   revealed: string[];
-  /** Blocked cells as "x,y" keys, for scripts and (later) line of sight. */
+  /** Blocked cells as "x,y" keys. Walls stop players' tokens and block line of sight. */
   walls: string[];
+  gridType: 'square' | 'hex';
+  /** What one cell measures, for the ruler: 5 "ft", 1.5 "m", 1 "sq". */
+  cellUnits: number;
+  unitName: string;
+  /** When on, players see only what their tokens can see, and the map is explored as they move. */
+  vision: boolean;
+  /** A dark map needs light sources (or darkvision) to see anything. Only used with vision. */
+  dark: boolean;
+  /** Cells the party sees right now. Maintained by the server while vision is on. */
+  visible: string[];
+  drawings: Drawing[];
+}
+
+/** A mark on the map. Points are in board units (cells), flattened as x1, y1, x2, y2, ... */
+export interface Drawing {
+  id: string;
+  kind: 'freehand' | 'line' | 'rect' | 'circle' | 'text';
+  points: number[];
+  color: string;
+  text?: string;
+  authorId: string | null;
 }
 
 export interface Token {
@@ -73,6 +94,13 @@ export interface Token {
   size: number;
   color: string;
   hidden: boolean;
+  imageUrl: string | null;
+  /** How far the token sees, in cells. 0 means as far as light and walls allow. */
+  sight: number;
+  /** Radius of light the token sheds, in cells. */
+  light: number;
+  /** How far the token sees without light, in cells. */
+  darkvision: number;
 }
 
 export interface Combatant {
@@ -146,9 +174,11 @@ export const cellKey = (x: number, y: number) => `${x},${y}`;
 
 export const EMPTY_COMBAT: Combat = { active: false, round: 0, currentId: null, combatants: [] };
 
-/** Players only see a token when it is not hidden and, on fogged maps, stands on a revealed cell. */
+/** Players only see a token when it is not hidden and stands where they can see: in the party's
+ * current view when vision is on, otherwise on a revealed cell when fog is on. */
 export function tokenVisibleToPlayers(token: Token, map: GridMap | undefined): boolean {
   if (token.hidden || !map) return false;
+  if (map.vision) return map.visible.includes(cellKey(token.x, token.y));
   if (!map.fogEnabled) return true;
   return map.revealed.includes(cellKey(token.x, token.y));
 }

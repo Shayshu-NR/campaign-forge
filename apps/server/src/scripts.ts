@@ -176,6 +176,10 @@ export class ScriptRunner {
       case 'maps.update': return await e.updateMap(ctx, a.id, a.patch ?? {});
       case 'maps.cells': return await e.setCells(ctx, a.id, a.layer, a.cells, !!a.on);
       case 'maps.remove': return void await e.deleteMap(ctx, a.id);
+      case 'maps.draw': return await e.addDrawing(ctx, a.id, a.drawing);
+      case 'maps.erase': return void await e.removeDrawing(ctx, a.id, a.drawingId ?? null);
+      case 'maps.distance': return await e.mapDistance(ctx, a.id, a.from, a.to);
+      case 'maps.lineOfSight': return await e.mapLineOfSight(ctx, a.id, a.from, a.to);
       case 'tokens.list': return await e.listTokens(ctx, a.mapId);
       case 'tokens.get': return await e.token(ctx, a.id);
       case 'tokens.create': return await e.createToken(ctx, a);

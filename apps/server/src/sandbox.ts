@@ -58,6 +58,10 @@ const PRELUDE = `
       addWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: true }),
       removeWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: false }),
       remove: (id) => call('maps.remove', { id }),
+      draw: (id, drawing) => call('maps.draw', { id, drawing }),
+      erase: (id, drawingId) => call('maps.erase', { id, drawingId }),
+      distance: (id, from, to) => call('maps.distance', { id, from, to }),
+      lineOfSight: (id, from, to) => call('maps.lineOfSight', { id, from, to }),
     },
     tokens: {
       list: (mapId) => call('tokens.list', { mapId }),

@@ -1,30 +1,42 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { cellKey, type Token } from '@campaign-forge/core';
-import { api } from './api';
+import { boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token } from '@campaign-forge/core';
+import { api, uploadImage } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
 
-type Tool = 'move' | 'reveal' | 'hide' | 'wall' | 'unwall';
-const TOOLS: { id: Tool; label: string; hint: string }[] = [
-  { id: 'move', label: 'Move', hint: 'Drag tokens' },
-  { id: 'reveal', label: 'Reveal', hint: 'Drag to clear fog' },
-  { id: 'hide', label: 'Fog', hint: 'Drag to cover cells in fog' },
-  { id: 'wall', label: 'Wall', hint: 'Drag to draw walls' },
-  { id: 'unwall', label: 'Erase wall', hint: 'Drag to remove walls' },
+type Tool = 'move' | 'measure' | 'draw' | 'erase' | 'reveal' | 'hide' | 'wall' | 'unwall';
+const TOOLS: { id: Tool; label: string; hint: string; gm: boolean }[] = [
+  { id: 'move', label: 'Move', hint: 'Drag tokens', gm: false },
+  { id: 'measure', label: 'Measure', hint: 'Drag to measure a distance', gm: false },
+  { id: 'draw', label: 'Draw', hint: 'Draw on the map', gm: false },
+  { id: 'erase', label: 'Erase', hint: 'Click a drawing to remove it', gm: false },
+  { id: 'reveal', label: 'Reveal', hint: 'Drag to clear fog', gm: true },
+  { id: 'hide', label: 'Fog', hint: 'Drag to cover cells in fog', gm: true },
+  { id: 'wall', label: 'Wall', hint: 'Drag to draw walls', gm: true },
+  { id: 'unwall', label: 'Erase wall', hint: 'Drag to remove walls', gm: true },
 ];
+const PAINT: Partial<Record<Tool, { layer: 'revealed' | 'walls'; on: boolean }>> = {
+  reveal: { layer: 'revealed', on: true }, hide: { layer: 'revealed', on: false },
+  wall: { layer: 'walls', on: true }, unwall: { layer: 'walls', on: false },
+};
+const SHAPES: Drawing['kind'][] = ['freehand', 'line', 'rect', 'circle', 'text'];
+const SHAPE_LABEL: Record<Drawing['kind'], string> = { freehand: 'Freehand', line: 'Line', rect: 'Box', circle: 'Circle', text: 'Text' };
 const COLORS = ['#e4572e', '#f3a712', '#5aa9a3', '#7d8cc4', '#c06c84', '#8fb339'];
 
-const cellsPath = (keys: Iterable<string>) => {
-  let d = '';
-  for (const k of keys) {
-    const [x, y] = k.split(',');
-    d += `M${x} ${y}h1v1h-1z`;
-  }
-  return d;
-};
+function Shape({ d, onClick }: { d: Pick<Drawing, 'kind' | 'points' | 'color' | 'text'>; onClick?: () => void }) {
+  const p = d.points;
+  const common = { stroke: d.color, className: `drawing ${onClick ? 'erasable' : ''}`, onPointerDown: onClick && ((e: PointerEvent) => { e.stopPropagation(); onClick(); }) };
+  if (d.kind === 'text') return <text x={p[0]} y={p[1]} fill={d.color} className={`drawing-text ${onClick ? 'erasable' : ''}`} fontSize="0.5" onPointerDown={common.onPointerDown}>{d.text}</text>;
+  if (p.length < 4) return null;
+  if (d.kind === 'line') return <line x1={p[0]} y1={p[1]} x2={p[2]} y2={p[3]} {...common} />;
+  if (d.kind === 'rect') return <rect x={Math.min(p[0]!, p[2]!)} y={Math.min(p[1]!, p[3]!)} width={Math.abs(p[2]! - p[0]!)} height={Math.abs(p[3]! - p[1]!)} {...common} />;
+  if (d.kind === 'circle') return <circle cx={p[0]} cy={p[1]} r={Math.hypot(p[2]! - p[0]!, p[3]! - p[1]!)} {...common} />;
+  return <polyline points={p.join(' ')} {...common} />;
+}
 
 export function Board({ snap, base }: PanelProps) {
   const isGm = snap.role === 'gm';
+  const canWrite = snap.role !== 'spectator';
   const [viewId, setViewId] = useState<string | null>(null);
   const map = snap.maps.find((m) => m.id === (isGm ? viewId ?? snap.campaign.activeMapId : snap.campaign.activeMapId)) ?? (isGm ? snap.maps[0] : undefined);
   const [tool, setTool] = useState<Tool>('move');
@@ -32,6 +44,10 @@ export function Board({ snap, base }: PanelProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [paint, setPaint] = useState<Set<string> | null>(null);
+  const [ruler, setRuler] = useState<{ from: { x: number; y: number }; to: { x: number; y: number }; live: boolean } | null>(null);
+  const [shape, setShape] = useState<Drawing['kind']>('freehand');
+  const [color, setColor] = useState('#f3a712');
+  const [sketch, setSketch] = useState<number[] | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const { error, run } = useAction();
 
@@ -41,47 +57,100 @@ export function Board({ snap, base }: PanelProps) {
     setDrag((d) => (d && !d.moved ? d : null));
   }, [snap.tokens]);
 
-  if (!map) return <section className="board-empty">{isGm ? <NewMap base={base} first /> : <p>The game master has not put a map on the table yet.</p>}</section>;
+  const type = map?.gridType ?? 'square';
+  const size = useMemo(() => boardSize(type, map?.cols ?? 1, map?.rows ?? 1), [type, map?.cols, map?.rows]);
+  const cellsPath = (keys: Iterable<string>) => {
+    let d = '';
+    for (const k of keys) {
+      const [x, y] = k.split(',');
+      d += cellPath(type, Number(x), Number(y));
+    }
+    return d;
+  };
+  const hexGrid = useMemo(() => {
+    if (!map || type !== 'hex') return '';
+    let d = '';
+    for (let y = 0; y < map.rows; y++) for (let x = 0; x < map.cols; x++) d += cellPath('hex', x, y);
+    return d;
+  }, [type, map?.cols, map?.rows]);
+  // Unexplored cells are covered completely; explored cells out of sight are dimmed.
+  const { unexplored, dim } = useMemo(() => {
+    const unexplored: string[] = [];
+    const dim: string[] = [];
+    if (map && (map.fogEnabled || map.vision)) {
+      const revealed = new Set(map.revealed);
+      const visible = new Set(map.visible);
+      for (let y = 0; y < map.rows; y++) for (let x = 0; x < map.cols; x++) {
+        const k = cellKey(x, y);
+        if (!revealed.has(k)) unexplored.push(k);
+        else if (map.vision && !visible.has(k)) dim.push(k);
+      }
+    }
+    return { unexplored: cellsPath(unexplored), dim: cellsPath(dim) };
+  }, [map?.fogEnabled, map?.vision, map?.revealed, map?.visible, map?.cols, map?.rows, type]);
+
+  if (!map) return <section className="board-empty">{isGm ? <MapForm base={base} first /> : <p>The game master has not put a map on the table yet.</p>}</section>;
 
   const owns = (t: Token) => isGm || (!!t.entityId && snap.entities.find((e) => e.id === t.entityId)?.ownerId === snap.me.id);
-  const cellAt = (e: PointerEvent) => {
+  const pointAt = (e: PointerEvent) => {
     const r = svg.current!.getBoundingClientRect();
-    return {
-      x: Math.min(map.cols - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * map.cols))),
-      y: Math.min(map.rows - 1, Math.max(0, Math.floor(((e.clientY - r.top) / r.height) * map.rows))),
-    };
+    return { px: ((e.clientX - r.left) / r.width) * size.width, py: ((e.clientY - r.top) / r.height) * size.height };
   };
+  const cellOf = (e: PointerEvent) => {
+    const { px, py } = pointAt(e);
+    const c = cellAt(type, px, py);
+    return { x: Math.min(map.cols - 1, Math.max(0, c.x)), y: Math.min(map.rows - 1, Math.max(0, c.y)) };
+  };
+  const round = (n: number) => Math.round(n * 100) / 100;
 
   const onDown = (e: PointerEvent) => {
-    if (tool === 'move' || !isGm) return setSelected(null);
+    setSelected(null);
+    const c = cellOf(e);
+    const { px, py } = pointAt(e);
+    if (PAINT[tool] && isGm) setPaint(new Set([cellKey(c.x, c.y)]));
+    else if (tool === 'measure') setRuler({ from: c, to: c, live: true });
+    else if (tool === 'draw' && canWrite) {
+      if (shape === 'text') {
+        const text = prompt('Text to put on the map');
+        if (text?.trim()) run(() => api('POST', `${base}/maps/${map.id}/drawings`, { kind: 'text', points: [round(px), round(py)], color, text: text.trim() }));
+        return;
+      }
+      setSketch([round(px), round(py), round(px), round(py)]);
+    } else return;
     svg.current!.setPointerCapture(e.pointerId);
-    const c = cellAt(e);
-    setPaint(new Set([cellKey(c.x, c.y)]));
   };
   const onMove = (e: PointerEvent) => {
-    const c = cellAt(e);
+    const c = cellOf(e);
     if (paint) {
       const k = cellKey(c.x, c.y);
       if (!paint.has(k)) setPaint(new Set(paint).add(k));
+    } else if (ruler?.live) setRuler({ ...ruler, to: c });
+    else if (sketch) {
+      const { px, py } = pointAt(e);
+      setSketch(shape === 'freehand' ? [...sketch, round(px), round(py)] : [sketch[0]!, sketch[1]!, round(px), round(py)]);
     } else if (drag && (drag.x !== c.x || drag.y !== c.y)) setDrag({ ...drag, ...c, moved: true });
   };
   const onUp = () => {
     if (paint) {
       const cells = [...paint];
       setPaint(null);
-      run(() => api('POST', `${base}/maps/${map.id}/cells`, {
-        layer: tool === 'reveal' || tool === 'hide' ? 'revealed' : 'walls', cells, on: tool === 'reveal' || tool === 'wall',
-      }));
+      run(() => api('POST', `${base}/maps/${map.id}/cells`, { ...PAINT[tool], cells }));
+    } else if (ruler?.live) setRuler({ ...ruler, live: false });
+    else if (sketch) {
+      const points = sketch;
+      setSketch(null);
+      const tiny = Math.hypot(points[points.length - 2]! - points[0]!, points[points.length - 1]! - points[1]!) < 0.1 && points.length <= 4;
+      if (!tiny) run(() => api('POST', `${base}/maps/${map.id}/drawings`, { kind: shape, points: points.slice(0, 4000), color }));
     } else if (drag) {
       if (!drag.moved) setDrag(null);
       else run(() => api('PATCH', `${base}/tokens/${drag.id}`, { x: drag.x, y: drag.y })).then((ok) => !ok && setDrag(null));
     }
   };
 
-  const revealed = new Set(map.revealed);
-  const fog: string[] = [];
-  if (map.fogEnabled) for (let y = 0; y < map.rows; y++) for (let x = 0; x < map.cols; x++) if (!revealed.has(cellKey(x, y))) fog.push(cellKey(x, y));
   const sel = tokens.find((t) => t.id === selected);
+  const canErase = (d: Drawing) => isGm || d.authorId === snap.me.id;
+  const rulerEnds = ruler && { a: cellCenter(type, ruler.from.x, ruler.from.y), b: cellCenter(type, ruler.to.x, ruler.to.y) };
+  const steps = ruler ? cellDistance(type, ruler.from, ruler.to) : 0;
 
   return (
     <section className="board-area">
@@ -94,14 +163,21 @@ export function Board({ snap, base }: PanelProps) {
         {isGm && map.id !== snap.campaign.activeMapId && (
           <button className="primary" onClick={() => run(() => api('PATCH', base, { activeMapId: map.id }))}>Show this map to players</button>
         )}
-        {isGm && (
-          <div className="tools" role="toolbar" aria-label="Map tools">
-            {TOOLS.map((t) => <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => setTool(t.id)}>{t.label}</button>)}
-          </div>
+        <div className="tools" role="toolbar" aria-label="Map tools">
+          {TOOLS.filter((t) => (isGm || !t.gm) && (canWrite || t.id === 'move' || t.id === 'measure')).map((t) => (
+            <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setRuler(null); }}>{t.label}</button>
+          ))}
+        </div>
+        {tool === 'draw' && (
+          <>
+            <select value={shape} onChange={(e) => setShape(e.target.value as Drawing['kind'])} aria-label="Shape">
+              {SHAPES.map((s) => <option key={s} value={s}>{SHAPE_LABEL[s]}</option>)}
+            </select>
+            <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Drawing colour" />
+          </>
         )}
-        {isGm && (
-          <label className="check"><input type="checkbox" checked={map.fogEnabled}
-            onChange={(e) => run(() => api('PATCH', `${base}/maps/${map.id}`, { fogEnabled: e.target.checked }))} />Fog of war</label>
+        {tool === 'erase' && isGm && map.drawings.length > 0 && (
+          <button onClick={() => confirm('Erase every drawing on this map?') && run(() => api('DELETE', `${base}/maps/${map.id}/drawings`))}>Erase all drawings</button>
         )}
         <span className="spacer" />
         <button onClick={() => setZoom(Math.max(16, zoom - 8))} aria-label="Zoom out">−</button>
@@ -109,7 +185,7 @@ export function Board({ snap, base }: PanelProps) {
       </div>
       {error && <p className="error board-error" role="alert">{error}</p>}
       <div className="board-scroll">
-        <svg ref={svg} className={`board tool-${tool}`} viewBox={`0 0 ${map.cols} ${map.rows}`} width={map.cols * zoom} height={map.rows * zoom}
+        <svg ref={svg} className={`board tool-${tool}`} viewBox={`0 0 ${size.width} ${size.height}`} width={size.width * zoom} height={size.height * zoom}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => paint && onUp()}>
           <defs>
             <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">
@@ -118,44 +194,65 @@ export function Board({ snap, base }: PanelProps) {
             <pattern id="hatch" width="0.25" height="0.25" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="0.25" height="0.25" className="hatch-bg" /><path d="M0 0V0.25" className="hatch-line" />
             </pattern>
+            {tokens.filter((t) => t.imageUrl).map((t) => <clipPath key={t.id} id={`clip-${t.id}`}><circle r={(t.size / 2) * 0.82} /></clipPath>)}
           </defs>
-          <rect width={map.cols} height={map.rows} className="board-bg" />
-          {map.backgroundUrl && <image href={map.backgroundUrl} width={map.cols} height={map.rows} preserveAspectRatio="none" />}
-          <rect width={map.cols} height={map.rows} fill="url(#grid)" />
+          <rect width={size.width} height={size.height} className="board-bg" />
+          {map.backgroundUrl && <image href={map.backgroundUrl} width={size.width} height={size.height} preserveAspectRatio="none" />}
+          {type === 'hex' ? <path d={hexGrid} className="grid-line" /> : <rect width={size.width} height={size.height} fill="url(#grid)" />}
           <path d={cellsPath(map.walls)} className="walls" />
+          {map.drawings.map((d) => <Shape key={d.id} d={d} onClick={tool === 'erase' && canErase(d) ? () => run(() => api('DELETE', `${base}/maps/${map.id}/drawings/${d.id}`)) : undefined} />)}
+          {sketch && <Shape d={{ kind: shape, points: sketch, color }} />}
           {tokens.map((t) => {
             const pos = drag?.id === t.id ? drag : t;
             const r = t.size / 2;
+            const c = type === 'hex' ? cellCenter('hex', pos.x, pos.y) : { px: pos.x + r, py: pos.y + r };
             return (
-              <g key={t.id} transform={`translate(${pos.x + r} ${pos.y + r})`}
+              <g key={t.id} transform={`translate(${c.px} ${c.py})`}
                 className={`token ${t.hidden ? 'hidden' : ''} ${selected === t.id ? 'selected' : ''} ${owns(t) && tool === 'move' ? 'mine' : ''}`}
                 onPointerDown={(e) => {
                   if (tool !== 'move') return;
                   e.stopPropagation();
                   setSelected(t.id);
-                  if (owns(t)) {
+                  if (owns(t) && canWrite) {
                     svg.current!.setPointerCapture(e.pointerId);
                     setDrag({ id: t.id, x: t.x, y: t.y, moved: false });
                   }
                 }}>
+                {t.light > 0 && isGm && <circle r={t.light + 0.5} className="light-ring" />}
                 <circle r={r * 0.82} fill={t.color} />
-                <text className="token-initial" dy="0.35em" fontSize={r * 0.8}>{t.label.slice(0, 2)}</text>
+                {t.imageUrl
+                  ? <image href={t.imageUrl} x={-r * 0.82} y={-r * 0.82} width={r * 1.64} height={r * 1.64} preserveAspectRatio="xMidYMid slice" clipPath={`url(#clip-${t.id})`} />
+                  : <text className="token-initial" dy="0.35em" fontSize={r * 0.8}>{t.label.slice(0, 2)}</text>}
                 <text className="token-name" y={r + 0.32} fontSize="0.3">{t.label}</text>
               </g>
             );
           })}
           {/* Players get solid fog; the GM sees through it to keep working underneath. */}
-          <path d={cellsPath(fog)} className={isGm ? 'fog gm' : 'fog'} />
+          <path d={dim} className={isGm ? 'dim gm' : 'dim'} />
+          <path d={unexplored} className={isGm ? 'fog gm' : 'fog'} />
           {paint && <path d={cellsPath(paint)} className="paint" />}
+          {rulerEnds && (
+            <g className="ruler">
+              <line x1={rulerEnds.a.px} y1={rulerEnds.a.py} x2={rulerEnds.b.px} y2={rulerEnds.b.py} />
+              <circle cx={rulerEnds.a.px} cy={rulerEnds.a.py} r="0.12" /><circle cx={rulerEnds.b.px} cy={rulerEnds.b.py} r="0.12" />
+              <text x={rulerEnds.b.px} y={rulerEnds.b.py - 0.45} fontSize="0.42">
+                {Math.round(steps * map.cellUnits * 100) / 100} {map.unitName} ({steps} {steps === 1 ? 'cell' : 'cells'})
+              </text>
+            </g>
+          )}
         </svg>
       </div>
       {isGm && (
         <div className="board-foot">
-          {sel ? <TokenEditor key={sel.id} token={sel} base={base} entities={snap.entities} onDone={() => setSelected(null)} />
+          {sel ? <TokenEditor key={sel.id} token={sel} base={base} entities={snap.entities} showVision={map.vision} onDone={() => setSelected(null)} />
             : <NewToken base={base} mapId={map.id} entities={snap.entities} count={tokens.length} cols={map.cols} />}
           <details className="map-admin">
-            <summary>Maps</summary>
-            <NewMap base={base} parentId={map.id} />
+            <summary>Map settings</summary>
+            <MapForm key={map.id} base={base} map={map} />
+            <details>
+              <summary>Add another map</summary>
+              <MapForm base={base} parentId={map.id} />
+            </details>
             <button className="danger" onClick={() => confirm(`Delete the map "${map.name}" and its tokens?`) && run(() => api('DELETE', `${base}/maps/${map.id}`)).then(() => setViewId(null))}>
               Delete this map
             </button>
@@ -163,6 +260,19 @@ export function Board({ snap, base }: PanelProps) {
         </div>
       )}
     </section>
+  );
+}
+
+function UploadButton({ base, label, onUrl }: { base: string; label: string; onUrl: (url: string) => void }) {
+  const { error, busy, run } = useAction();
+  return (
+    <>
+      <label className="file-button">{busy ? 'Uploading…' : label}
+        <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={busy}
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) run(async () => onUrl(await uploadImage(base, f))); }} />
+      </label>
+      {error && <span className="error" role="alert">{error}</span>}
+    </>
   );
 }
 
@@ -190,9 +300,15 @@ function NewToken({ base, mapId, entities, count, cols }: { base: string; mapId:
   );
 }
 
-function TokenEditor({ token, base, entities, onDone }: { token: Token; base: string; entities: PanelProps['snap']['entities']; onDone: () => void }) {
+function TokenEditor({ token, base, entities, showVision, onDone }: { token: Token; base: string; entities: PanelProps['snap']['entities']; showVision: boolean; onDone: () => void }) {
   const { error, run } = useAction();
   const patch = (p: Partial<Token>) => run(() => api('PATCH', `${base}/tokens/${token.id}`, p));
+  const num = (key: 'sight' | 'light' | 'darkvision', label: string, hint: string) => (
+    <label className="inline" title={hint}>{label}
+      <input className="narrow" type="number" min={0} max={200} defaultValue={token[key]} key={token[key]}
+        onBlur={(e) => Number(e.target.value) !== token[key] && patch({ [key]: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+    </label>
+  );
   return (
     <div className="row">
       <input defaultValue={token.label} aria-label="Token name" onBlur={(e) => e.target.value !== token.label && patch({ label: e.target.value })} />
@@ -204,6 +320,11 @@ function TokenEditor({ token, base, entities, onDone }: { token: Token; base: st
         {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}×{n}</option>)}
       </select>
       <input type="color" value={token.color} onChange={(e) => patch({ color: e.target.value })} aria-label="Colour" />
+      <UploadButton base={base} label={token.imageUrl ? 'Replace art' : 'Upload art'} onUrl={(imageUrl) => patch({ imageUrl })} />
+      {token.imageUrl && <button onClick={() => patch({ imageUrl: null })}>Remove art</button>}
+      {num('light', 'Light', 'How many cells of light this token sheds')}
+      {showVision && num('sight', 'Sight', 'How many cells it can see. 0 means as far as light and walls allow')}
+      {showVision && num('darkvision', 'Darkvision', 'How many cells it can see without light')}
       <label className="check"><input type="checkbox" checked={token.hidden} onChange={(e) => patch({ hidden: e.target.checked })} />Hidden from players</label>
       <button className="danger" onClick={() => run(() => api('DELETE', `${base}/tokens/${token.id}`)).then(onDone)}>Delete token</button>
       {error && <span className="error">{error}</span>}
@@ -211,28 +332,51 @@ function TokenEditor({ token, base, entities, onDone }: { token: Token; base: st
   );
 }
 
-function NewMap({ base, parentId, first }: { base: string; parentId?: string; first?: boolean }) {
-  const [name, setName] = useState('');
-  const [cols, setCols] = useState(24);
-  const [rows, setRows] = useState(16);
-  const [backgroundUrl, setBackgroundUrl] = useState('');
+/** Creates a map, or edits `map` when one is given. */
+function MapForm({ base, map, parentId, first }: { base: string; map?: GridMap; parentId?: string; first?: boolean }) {
+  const [name, setName] = useState(map?.name ?? '');
+  const [cols, setCols] = useState(map?.cols ?? 24);
+  const [rows, setRows] = useState(map?.rows ?? 16);
+  const [gridType, setGridType] = useState(map?.gridType ?? 'square');
+  const [cellUnits, setCellUnits] = useState(map?.cellUnits ?? 5);
+  const [unitName, setUnitName] = useState(map?.unitName ?? 'ft');
+  const [backgroundUrl, setBackgroundUrl] = useState(map?.backgroundUrl ?? '');
+  const [fogEnabled, setFog] = useState(map?.fogEnabled ?? false);
+  const [vision, setVision] = useState(map?.vision ?? false);
+  const [dark, setDark] = useState(map?.dark ?? false);
   const [nested, setNested] = useState(false);
-  const { error, run } = useAction();
+  const [saved, setSaved] = useState(false);
+  const { error, busy, run } = useAction();
+  const fields = { name, cols, rows, gridType, cellUnits, unitName, backgroundUrl: backgroundUrl || null, fogEnabled, vision, dark };
   return (
     <form className="stack new-map" onSubmit={(e) => {
       e.preventDefault();
-      run(() => api('POST', `${base}/maps`, { name, cols, rows, backgroundUrl: backgroundUrl || null, parentId: nested ? parentId : null })).then((ok) => ok && setName(''));
+      setSaved(false);
+      if (map) run(() => api('PATCH', `${base}/maps/${map.id}`, fields)).then(setSaved);
+      else run(() => api('POST', `${base}/maps`, { ...fields, parentId: nested ? parentId : null })).then((ok) => ok && setName(''));
     }}>
       {first && <><h2>Put a map on the table</h2><p className="muted">A map is a grid. Add a background image if you have one, or draw walls on the blank grid.</p></>}
       <label>Map name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Goblin cave" /></label>
       <div className="row">
         <label>Columns<input type="number" min={1} max={200} value={cols} onChange={(e) => setCols(Number(e.target.value))} /></label>
         <label>Rows<input type="number" min={1} max={200} value={rows} onChange={(e) => setRows(Number(e.target.value))} /></label>
+        <label>Grid<select value={gridType} onChange={(e) => setGridType(e.target.value as GridMap['gridType'])}><option value="square">Squares</option><option value="hex">Hexes</option></select></label>
+      </div>
+      <div className="row">
+        <label>One cell is<input type="number" min={0.1} step="any" value={cellUnits} onChange={(e) => setCellUnits(Number(e.target.value))} /></label>
+        <label>Unit<input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="ft" /></label>
       </div>
       <label>Background image address (optional)<input value={backgroundUrl} onChange={(e) => setBackgroundUrl(e.target.value)} placeholder="https://…" /></label>
+      <div className="row"><UploadButton base={base} label="Upload a background" onUrl={setBackgroundUrl} /></div>
+      <label className="check"><input type="checkbox" checked={fogEnabled} onChange={(e) => setFog(e.target.checked)} />Fog of war: players see only cells you reveal</label>
+      <label className="check"><input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />Line of sight: players see only what their tokens can see</label>
+      <label className="check"><input type="checkbox" checked={dark} disabled={!vision} onChange={(e) => setDark(e.target.checked)} />Dark: tokens need light or darkvision to see</label>
       {parentId && <label className="check"><input type="checkbox" checked={nested} onChange={(e) => setNested(e.target.checked)} />Nest inside the current map</label>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="row"><button className={first ? 'primary' : ''}>Create map</button></div>
+      <div className="row">
+        <button className={first ? 'primary' : ''} disabled={busy}>{map ? 'Save map settings' : 'Create map'}</button>
+        {saved && <span className="ok" role="status">Saved</span>}
+      </div>
     </form>
   );
 }

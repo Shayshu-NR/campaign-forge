@@ -15,6 +15,7 @@ const { app } = await buildApp({
   database,
   allowRegistration: process.env.ALLOW_REGISTRATION !== 'false',
   webDir: resolve(process.env.WEB_DIR ?? resolve(here, '../../web/dist')),
+  assetsDir: resolve(process.env.ASSETS_DIR ?? './data/assets'),
   logger: true,
   trustProxy: process.env.TRUST_PROXY === 'true',
 });

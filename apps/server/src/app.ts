@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { User } from '@campaign-forge/core';
+import { Assets, MAX_IMAGE_BYTES } from './assets.js';
 import { Auth } from './auth.js';
 import { openDb, type Db } from './db.js';
 import { Engine, viewFor, type Ctx, type StoredEvent } from './engine.js';
@@ -18,6 +19,8 @@ export interface AppOptions {
   webDir?: string;
   logger?: boolean;
   trustProxy?: boolean;
+  /** Where uploaded images are kept. */
+  assetsDir: string;
 }
 
 export interface App {
@@ -39,6 +42,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   const auth = new Auth(db, options.allowRegistration ?? true);
   const engine = new Engine(db);
   const scripts = new ScriptRunner(engine);
+  const assets = new Assets(db, options.assetsDir);
   // trustProxy makes req.ip the real client address behind a reverse proxy, which rate limiting depends on.
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024, trustProxy: options.trustProxy ?? false });
   await app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
@@ -50,6 +54,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
     return reply.status(500).send({ error: 'Something went wrong on the server' });
   });
   app.addHook('onClose', () => db.close());
+  app.addContentTypeParser(/^image\//, { parseAs: 'buffer', bodyLimit: MAX_IMAGE_BYTES }, (_req, payload, next) => next(null, payload));
 
   const bearer = (req: Req) => {
     const header = req.headers.authorization;
@@ -97,7 +102,10 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.post('/api/campaigns/import', async (req) => engine.importCampaign(await user(req), body(req), (c, s) => scripts.create(c, s)));
   app.get('/api/campaigns/:cid', inCampaign((ctx, _req, u) => engine.snapshot(ctx, u)));
   app.patch('/api/campaigns/:cid', inCampaign((ctx, req) => engine.updateCampaign(ctx, body(req))));
-  app.delete('/api/campaigns/:cid', done((ctx) => engine.deleteCampaign(ctx)));
+  app.delete('/api/campaigns/:cid', done(async (ctx) => {
+    if (ctx.role === 'gm') await assets.removeAll(ctx.campaignId);
+    await engine.deleteCampaign(ctx);
+  }));
   app.get('/api/campaigns/:cid/export', inCampaign((ctx) => engine.exportCampaign(ctx)));
   app.post('/api/campaigns/:cid/invite', inCampaign((ctx) => engine.regenerateInvite(ctx)));
   app.get('/api/campaigns/:cid/members', inCampaign((ctx) => engine.members(ctx.campaignId)));
@@ -120,6 +128,23 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.post('/api/campaigns/:cid/maps/:id/cells', inCampaign((ctx, req) =>
     engine.setCells(ctx, p(req).id, body(req).layer, body(req).cells, body(req).on !== false)));
   app.delete('/api/campaigns/:cid/maps/:id', done((ctx, req) => engine.deleteMap(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/maps/:id/drawings', inCampaign((ctx, req) => engine.addDrawing(ctx, p(req).id, body(req))));
+  app.delete('/api/campaigns/:cid/maps/:id/drawings', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, null)));
+  app.delete('/api/campaigns/:cid/maps/:id/drawings/:did', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, p(req).did)));
+
+  // ---- images -----------------------------------------------------------------------------
+  app.post('/api/campaigns/:cid/assets', inCampaign((ctx, req) => assets.upload(ctx, req.body)));
+  app.get('/api/campaigns/:cid/assets', inCampaign((ctx) => assets.list(ctx)));
+  app.delete('/api/campaigns/:cid/assets/:id', done((ctx, req) => assets.remove(ctx, p(req).id)));
+  app.get('/api/assets/:id', async (req, reply) => {
+    const { mime, bytes } = await assets.read(p(req).id);
+    return reply
+      .header('Content-Type', mime)
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'")
+      .header('Cache-Control', 'private, max-age=31536000, immutable')
+      .send(bytes);
+  });
   app.get('/api/campaigns/:cid/tokens', inCampaign((ctx, req) => engine.listTokens(ctx, q(req).mapId)));
   app.post('/api/campaigns/:cid/tokens', inCampaign((ctx, req) => engine.createToken(ctx, body(req))));
   app.patch('/api/campaigns/:cid/tokens/:id', inCampaign((ctx, req) => engine.updateToken(ctx, p(req).id, body(req))));

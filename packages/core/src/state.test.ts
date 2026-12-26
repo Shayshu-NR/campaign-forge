@@ -18,11 +18,13 @@ const ev = (seq: number, type: string, payload: unknown): GameEvent => ({
   seq, campaignId: 'c', type, payload, actor: { type: 'system', id: 's', name: 's' }, ts: 0,
 });
 const token = (over: Partial<Token> = {}): Token => ({
-  id: 't1', campaignId: 'c', mapId: 'm1', entityId: null, label: 'Goblin', x: 1, y: 1, size: 1, color: '#000', hidden: false, ...over,
+  id: 't1', campaignId: 'c', mapId: 'm1', entityId: null, label: 'Goblin', x: 1, y: 1, size: 1, color: '#000', hidden: false,
+  imageUrl: null, sight: 0, light: 0, darkvision: 0, ...over,
 });
 const map = (over: Partial<GridMap> = {}): GridMap => ({
   id: 'm1', campaignId: 'c', parentId: null, name: 'Cave', cols: 10, rows: 10, backgroundUrl: null,
-  fogEnabled: false, revealed: [], walls: [], ...over,
+  fogEnabled: false, revealed: [], walls: [], gridType: 'square', cellUnits: 5, unitName: 'ft', vision: false, dark: false,
+  visible: [], drawings: [], ...over,
 });
 
 describe('applyEvent', () => {
@@ -59,5 +61,7 @@ describe('tokenVisibleToPlayers', () => {
     expect(tokenVisibleToPlayers(token({ hidden: true }), map())).toBe(false);
     expect(tokenVisibleToPlayers(token(), map({ fogEnabled: true }))).toBe(false);
     expect(tokenVisibleToPlayers(token(), map({ fogEnabled: true, revealed: ['1,1'] }))).toBe(true);
+    expect(tokenVisibleToPlayers(token(), map({ vision: true, revealed: ['1,1'] }))).toBe(false);
+    expect(tokenVisibleToPlayers(token(), map({ vision: true, visible: ['1,1'] }))).toBe(true);
   });
 });

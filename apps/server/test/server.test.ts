@@ -1,5 +1,7 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import { buildApp } from '../src/app.js';
@@ -8,10 +10,12 @@ import { compile, runScript, initSandbox } from '../src/sandbox.js';
 
 let app: FastifyInstance;
 let cleanup = async () => {};
+const assetsDir = mkdtempSync(join(tmpdir(), 'cf-assets-'));
+afterAll(() => rmSync(assetsDir, { recursive: true, force: true }));
 beforeEach(async () => {
   const db = await testDatabase();
   cleanup = db.cleanup;
-  ({ app } = await buildApp({ database: db.url }));
+  ({ app } = await buildApp({ database: db.url, assetsDir }));
 });
 afterEach(async () => {
   await app.close();
@@ -187,6 +191,114 @@ describe('maps, tokens and fog', () => {
     expect((await player.call('GET', `${base}/maps`)).body.map((m: any) => m.name)).toEqual(['Cave']);
     await gm.call('PATCH', base, { activeMapId: vault.id });
     expect((await player.call('GET', `${base}/maps`)).body.map((m: any) => m.name)).toEqual(['Secret vault']);
+  });
+});
+
+describe('vision and lighting', () => {
+  /** A 10x10 map with a wall down column 5, a player's token on the left and a goblin on the right. */
+  async function dungeon(extra: object = {}) {
+    const t = await table();
+    const { gm, player, base, map } = t;
+    await gm.call('POST', `${base}/maps/${map.id}/cells`, { layer: 'walls', cells: Array.from({ length: 10 }, (_, y) => [5, y]).filter(([, y]) => y !== 8) });
+    const pc = (await player.call('POST', `${base}/entities`, { name: 'Nyx' })).body;
+    const hero = (await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Nyx', entityId: pc.id, x: 2, y: 2 })).body;
+    const goblin = (await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Goblin', x: 8, y: 2 })).body;
+    await gm.call('PATCH', `${base}/maps/${map.id}`, { vision: true, ...extra });
+    const labels = async () => (await player.call('GET', `${base}/tokens`)).body.map((x: any) => x.label).sort();
+    const view = async () => (await player.call('GET', `${base}/maps/${map.id}`)).body;
+    return { ...t, hero, goblin, labels, view };
+  }
+
+  it('hides what is behind walls and reveals it as the party moves', async () => {
+    const { player, base, hero, labels, view } = await dungeon();
+    expect(await labels()).toEqual(['Nyx']);
+    let seen = await view();
+    expect(seen.visible).toContain('4,2');
+    expect(seen.visible).not.toContain('8,2');
+    expect(seen.walls).toContain('5,2'); // the near face of the wall is visible
+    // Step through the gap in the wall: the far side comes into view.
+    await player.call('PATCH', `${base}/tokens/${hero.id}`, { x: 4, y: 8 });
+    await player.call('PATCH', `${base}/tokens/${hero.id}`, { x: 6, y: 8 });
+    expect(await labels()).toEqual(['Goblin', 'Nyx']);
+    const last = (await player.call('GET', `${base}/events`)).body.at(-1);
+    expect(last.type).toBe('map.updated');
+    expect(last.payload.tokens.map((x: any) => x.label).sort()).toEqual(['Goblin', 'Nyx']);
+    // Walk back: the goblin is lost from view, but the ground stays explored.
+    await player.call('PATCH', `${base}/tokens/${hero.id}`, { x: 2, y: 2 });
+    expect(await labels()).toEqual(['Nyx']);
+    seen = await view();
+    expect(seen.visible).not.toContain('8,2');
+    expect(seen.revealed).toContain('8,2');
+  });
+
+  it('needs light in the dark', async () => {
+    const { gm, base, hero, view, map } = await dungeon({ dark: true });
+    expect((await view()).visible).toEqual(['2,2']);
+    await gm.call('PATCH', `${base}/tokens/${hero.id}`, { light: 2 });
+    expect((await view()).visible).toHaveLength(25);
+    await gm.call('PATCH', `${base}/tokens/${hero.id}`, { light: 0, darkvision: 1 });
+    expect((await view()).visible).toHaveLength(9);
+    await gm.call('PATCH', `${base}/maps/${map.id}`, { vision: false });
+    expect((await view()).visible).toEqual([]);
+  });
+
+  it('only counts tokens owned by players as the party\'s eyes', async () => {
+    const { gm, player, base, hero, labels } = await dungeon();
+    const pcId = hero.entityId;
+    await gm.call('PATCH', `${base}/entities/${pcId}`, { ownerId: null });
+    expect(await labels()).toEqual([]);
+    await gm.call('PATCH', `${base}/entities/${pcId}`, { ownerId: player.id });
+    expect(await labels()).toEqual(['Nyx']);
+  });
+});
+
+describe('hex maps, drawings and images', () => {
+  it('creates hex maps and measures in steps and units', async () => {
+    const { gm, base } = await table();
+    const hex = (await gm.call('POST', `${base}/maps`, { name: 'Wilds', gridType: 'hex', cellUnits: 6, unitName: 'mi' })).body;
+    expect(hex.gridType).toBe('hex');
+    const script = (await gm.call('POST', `${base}/scripts`, {
+      name: 'measure', source: `command('far', () => { const m = maps.get('${hex.id}'); chat.send(JSON.stringify([maps.distance(m.id, [0, 0], [2, 4]), maps.lineOfSight(m.id, [0, 0], [5, 0])])); })`,
+    })).body;
+    expect(script.error).toBeNull();
+    await gm.call('POST', `${base}/chat`, { text: '!far' });
+    const log = (await gm.call('GET', base)).body.log;
+    expect(JSON.parse(log.at(-1).payload.text)).toEqual([{ cells: 4, distance: 24, unit: 'mi' }, true]);
+    expect((await gm.call('POST', `${base}/maps`, { name: 'x', gridType: 'triangle' })).status).toBe(400);
+  });
+
+  it('lets people draw, and erase only their own drawings', async () => {
+    const { gm, player, base, map } = await table();
+    const url = `${base}/maps/${map.id}/drawings`;
+    const mine = (await player.call('POST', url, { kind: 'line', points: [0, 0, 3.456, 3], color: '#ff0000' })).body;
+    const theirs = (await gm.call('POST', url, { kind: 'text', points: [1, 1], text: 'Here be dragons' })).body;
+    expect(mine.points).toEqual([0, 0, 3.46, 3]);
+    expect((await player.call('POST', url, { kind: 'line', points: [1] })).status).toBe(400);
+    expect((await player.call('DELETE', `${url}/${theirs.id}`)).status).toBe(404);
+    expect((await player.call('DELETE', `${url}/${mine.id}`)).status).toBe(200);
+    expect((await player.call('GET', `${base}/maps/${map.id}`)).body.drawings.map((d: any) => d.text)).toEqual(['Here be dragons']);
+    await gm.call('DELETE', url);
+    expect((await gm.call('GET', `${base}/maps/${map.id}`)).body.drawings).toEqual([]);
+  });
+
+  it('accepts real images and refuses everything else', async () => {
+    const { gm, player, base } = await table();
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const upload = (who: Client, bytes: Buffer, type = 'image/png') =>
+      app.inject({ method: 'POST', url: `${base}/assets`, payload: bytes, headers: { authorization: `Bearer ${who.token}`, 'content-type': type } });
+    const ok = await upload(player, png);
+    expect(ok.statusCode).toBe(200);
+    const served = await app.inject({ url: ok.json().url });
+    expect(served.headers['content-type']).toBe('image/png');
+    expect(served.headers['x-content-type-options']).toBe('nosniff');
+    expect(served.rawPayload.equals(png)).toBe(true);
+    // An SVG or HTML file dressed up as a PNG is refused.
+    expect((await upload(player, Buffer.from('<svg onload="alert(1)"/>'))).statusCode).toBe(415);
+    expect((await upload(player, Buffer.from('<svg/>'), 'image/svg+xml')).statusCode).toBe(415);
+    expect((await app.inject({ url: '/api/assets/../../etc/passwd' })).statusCode).toBe(404);
+    expect((await player.call('DELETE', `${base}/assets/${ok.json().id}`)).status).toBe(403);
+    expect((await gm.call('DELETE', `${base}/assets/${ok.json().id}`)).status).toBe(200);
+    expect((await app.inject({ url: ok.json().url })).statusCode).toBe(404);
   });
 });
 

@@ -28,14 +28,32 @@ interface GridMap {
   backgroundUrl: string | null; fogEnabled: boolean;
   /** Cells as "x,y" strings. */
   revealed: string[]; walls: string[];
+  gridType: 'square' | 'hex';
+  /** What one cell measures, such as 5 "ft". */
+  cellUnits: number; unitName: string;
+  /** With vision on, players see only what their tokens see. `visible` is what the party sees now. */
+  vision: boolean; dark: boolean; visible: string[];
+  drawings: Drawing[];
 }
-interface MapInput { name: string; cols?: number; rows?: number; parentId?: string | null; backgroundUrl?: string | null; fogEnabled?: boolean }
+interface MapInput {
+  name: string; cols?: number; rows?: number; parentId?: string | null; backgroundUrl?: string | null; fogEnabled?: boolean;
+  gridType?: 'square' | 'hex'; cellUnits?: number; unitName?: string; vision?: boolean; dark?: boolean;
+}
+/** A mark on a map. Points are in cells, flattened as x1, y1, x2, y2, ... Text needs one point; lines, boxes and circles need two. */
+interface Drawing { id: string; kind: 'freehand' | 'line' | 'rect' | 'circle' | 'text'; points: number[]; color: string; text?: string; authorId: string | null }
+type DrawingInput = Pick<Drawing, 'kind' | 'points'> & { color?: string; text?: string };
 
 interface Token {
   id: string; campaignId: string; mapId: string; entityId: string | null; label: string;
   x: number; y: number; size: number; color: string; hidden: boolean;
+  imageUrl: string | null;
+  /** In cells. Sight 0 means as far as light and walls allow. */
+  sight: number; light: number; darkvision: number;
 }
-interface TokenInput { mapId: string; label: string; x?: number; y?: number; size?: number; color?: string; hidden?: boolean; entityId?: string | null }
+interface TokenInput {
+  mapId: string; label: string; x?: number; y?: number; size?: number; color?: string; hidden?: boolean; entityId?: string | null;
+  imageUrl?: string | null; sight?: number; light?: number; darkvision?: number;
+}
 type TokenPatch = Partial<Omit<TokenInput, 'mapId'>>;
 
 interface Combatant { id: string; name: string; initiative: number; tokenId: string | null; entityId: string | null; hidden: boolean }
@@ -133,6 +151,13 @@ declare const maps: {
   hide(id: string, cells: Cell[]): GridMap;
   addWalls(id: string, cells: Cell[]): GridMap;
   removeWalls(id: string, cells: Cell[]): GridMap;
+  draw(id: string, drawing: DrawingInput): Drawing;
+  /** Erases one drawing, or every drawing on the map when no id is given. */
+  erase(id: string, drawingId?: string): void;
+  /** Steps between two cells, and the same in the map's units. */
+  distance(id: string, from: Cell, to: Cell): { cells: number; distance: number; unit: string };
+  /** True when no wall stands between the two cells. */
+  lineOfSight(id: string, from: Cell, to: Cell): boolean;
   remove(id: string): void;
 };
 

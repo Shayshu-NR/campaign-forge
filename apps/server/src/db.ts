@@ -137,6 +137,28 @@ const MIGRATIONS: string[] = [
     expires_at BIGINT NOT NULL
   );
   `,
+  // 4: hex grids, vision and lighting, drawings, token art, uploaded images
+  `
+  ALTER TABLE maps ADD COLUMN grid_type TEXT NOT NULL DEFAULT 'square';
+  ALTER TABLE maps ADD COLUMN cell_units REAL NOT NULL DEFAULT 5;
+  ALTER TABLE maps ADD COLUMN unit_name TEXT NOT NULL DEFAULT 'ft';
+  ALTER TABLE maps ADD COLUMN vision INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE maps ADD COLUMN dark INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE maps ADD COLUMN visible TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE maps ADD COLUMN drawings TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE tokens ADD COLUMN image_url TEXT;
+  ALTER TABLE tokens ADD COLUMN sight INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tokens ADD COLUMN light INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tokens ADD COLUMN darkvision INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE assets (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_by TEXT,
+    created_at BIGINT NOT NULL
+  );
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

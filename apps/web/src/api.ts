@@ -16,6 +16,17 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return data as T;
 }
 
+/** Uploads an image file to a campaign and returns the address to use for it. */
+export async function uploadImage(base: string, file: File): Promise<string> {
+  const res = await fetch(`/api${base}/assets`, {
+    method: 'POST', body: file,
+    headers: { 'Content-Type': file.type.startsWith('image/') ? file.type : 'image/png', Authorization: `Bearer ${getToken()}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(res.status === 413 ? 'That image is larger than 8 MB' : data.error ?? `Upload failed (${res.status})`);
+  return data.url;
+}
+
 /**
  * Loads a campaign and keeps it current. Events that arrive while the catch-up request is in
  * flight are buffered, so nothing between the snapshot and the socket opening is lost.

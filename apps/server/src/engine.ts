@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
-  cellKey, DiceError, roll as rollDice, tokenVisibleToPlayers,
-  type Actor, type Campaign, type Combat, type Combatant, type Data, type Entity, type GameEvent,
+  cellDistance, cellKey, DiceError, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type GameEvent,
   type GridMap, type Member, type Role, type RollResult, type Snapshot, type Token, type User,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
@@ -41,6 +41,35 @@ export function viewFor(e: StoredEvent, role: Role, userId: string | null): Game
   return e.audience === 'all' ? { ...base, payload: e.payload } : null;
 }
 
+const MAX_DRAWINGS = 500;
+const GRID_TYPES = ['square', 'hex'] as const;
+const DRAWING_KINDS = ['freehand', 'line', 'rect', 'circle', 'text'] as const;
+
+function positive(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 1e6) throw new HttpError(400, `"${name}" must be a positive number`);
+  return value;
+}
+
+function cell(value: unknown): { x: number; y: number } {
+  const [x, y] = typeof value === 'string' ? value.split(',').map(Number) : Array.isArray(value) ? value : [(value as any)?.x, (value as any)?.y];
+  if (!Number.isInteger(x) || !Number.isInteger(y)) throw new HttpError(400, 'A cell is [x, y], "x,y" or { x, y }');
+  return { x, y };
+}
+
+function drawing(input: unknown, authorId: string | null): Drawing {
+  const d = obj(input, 'drawing');
+  const kind = oneOf(d.kind, 'kind', DRAWING_KINDS);
+  if (!Array.isArray(d.points) || d.points.length < 2 || d.points.length > 4000 || d.points.length % 2 || d.points.some((n: unknown) => typeof n !== 'number' || !Number.isFinite(n)))
+    throw new HttpError(400, '"points" must be a list of x, y numbers');
+  if (kind !== 'freehand' && kind !== 'text' && d.points.length !== 4) throw new HttpError(400, `A ${kind} needs exactly two points`);
+  return {
+    id: newId(), kind, points: d.points.map((n: number) => Math.round(n * 100) / 100),
+    color: /^#[0-9a-fA-F]{3,8}$/.test(d.color ?? '') ? d.color : '#f3a712',
+    ...(kind === 'text' ? { text: str(d.text, 'text', 200) } : {}),
+    authorId,
+  };
+}
+
 const MAX_DATA_BYTES = 100_000;
 const MAX_CASCADE = 500;
 const ROLES = ['gm', 'player', 'spectator'] as const;
@@ -52,10 +81,13 @@ const entityFromRow = (r: any): Entity => ({
 const mapFromRow = (r: any): GridMap => ({
   id: r.id, campaignId: r.campaign_id, parentId: r.parent_id, name: r.name, cols: r.cols, rows: r.rows,
   backgroundUrl: r.background_url, fogEnabled: !!r.fog_enabled, revealed: JSON.parse(r.revealed), walls: JSON.parse(r.walls),
+  gridType: r.grid_type, cellUnits: r.cell_units, unitName: r.unit_name, vision: !!r.vision, dark: !!r.dark,
+  visible: JSON.parse(r.visible), drawings: JSON.parse(r.drawings),
 });
 const tokenFromRow = (r: any): Token => ({
   id: r.id, campaignId: r.campaign_id, mapId: r.map_id, entityId: r.entity_id, label: r.label,
   x: r.x, y: r.y, size: r.size, color: r.color, hidden: !!r.hidden,
+  imageUrl: r.image_url, sight: r.sight, light: r.light, darkvision: r.darkvision,
 });
 const eventFromRow = (r: any): StoredEvent => ({
   seq: r.seq, campaignId: r.campaign_id, type: r.type, payload: JSON.parse(r.payload),
@@ -82,7 +114,7 @@ function publicEntity(e: Entity): Entity | null {
 
 /** Players do not learn the layout of walls they have not uncovered yet. */
 function publicMap(m: GridMap): GridMap {
-  if (!m.fogEnabled) return m;
+  if (!m.fogEnabled && !m.vision) return m;
   const revealed = new Set(m.revealed);
   return { ...m, walls: m.walls.filter((w) => revealed.has(w)) };
 }
@@ -374,7 +406,17 @@ export class Engine {
     if (next.ownerId && !await this.roleOf(ctx.campaignId, next.ownerId)) throw new HttpError(400, 'The owner must be a member of the campaign');
     await this.saveEntity(next);
     await this.emitEntity(ctx, 'entity.updated', next, before.visibility === 'party');
+    if (next.ownerId !== before.ownerId) await this.refreshVisionFor(ctx, id);
     return isGm ? next : publicEntity(next)!;
+  }
+
+  /** Whose token it is decides whether it lends its eyes to the party, so ownership changes move the view. */
+  private async refreshVisionFor(ctx: Ctx, entityId: string) {
+    const rows = await this.db.all<{ map_id: string }>('SELECT DISTINCT map_id FROM tokens WHERE entity_id = ?', [entityId]);
+    for (const { map_id } of rows) {
+      const seen = await this.refreshVision(mapFromRow(await this.db.get('SELECT * FROM maps WHERE id = ?', [map_id])));
+      if (seen.changed) await this.emitMap(ctx, 'map.updated', seen.map);
+    }
   }
 
   async deleteEntity(ctx: Ctx, id: string) {
@@ -413,6 +455,8 @@ export class Engine {
     return this.upsert('maps', {
       id: m.id, campaign_id: m.campaignId, parent_id: m.parentId, name: m.name, cols: m.cols, rows: m.rows,
       background_url: m.backgroundUrl, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls),
+      grid_type: m.gridType, cell_units: m.cellUnits, unit_name: m.unitName, vision: m.vision ? 1 : 0, dark: m.dark ? 1 : 0,
+      visible: JSON.stringify(m.visible), drawings: JSON.stringify(m.drawings),
     });
   }
 
@@ -440,6 +484,11 @@ export class Engine {
       name: str(input.name, 'name', 120), cols: int(input.cols ?? 24, 'cols', 1, 200), rows: int(input.rows ?? 16, 'rows', 1, 200),
       backgroundUrl: input.backgroundUrl ? str(input.backgroundUrl, 'backgroundUrl', 2000) : null,
       fogEnabled: !!input.fogEnabled, revealed: [], walls: [],
+      gridType: oneOf(input.gridType ?? 'square', 'gridType', GRID_TYPES),
+      cellUnits: input.cellUnits === undefined ? 5 : positive(input.cellUnits, 'cellUnits'),
+      unitName: str(input.unitName ?? 'ft', 'unitName', 12, 0),
+      vision: !!input.vision, dark: !!input.dark, visible: [],
+      drawings: Array.isArray(input.drawings) ? input.drawings.slice(0, MAX_DRAWINGS).map((d: unknown) => drawing(d, null)) : [],
     };
     if (map.parentId) await this.map(ctx, map.parentId);
     await this.saveMap(map);
@@ -459,12 +508,15 @@ export class Engine {
       parentId: patch.parentId === undefined ? before.parentId : patch.parentId,
       backgroundUrl: patch.backgroundUrl === undefined ? before.backgroundUrl : patch.backgroundUrl ? str(patch.backgroundUrl, 'backgroundUrl', 2000) : null,
       fogEnabled: patch.fogEnabled === undefined ? before.fogEnabled : !!patch.fogEnabled,
+      gridType: patch.gridType === undefined ? before.gridType : oneOf(patch.gridType, 'gridType', GRID_TYPES),
+      cellUnits: patch.cellUnits === undefined ? before.cellUnits : positive(patch.cellUnits, 'cellUnits'),
+      unitName: patch.unitName === undefined ? before.unitName : str(patch.unitName, 'unitName', 12, 0),
+      vision: patch.vision === undefined ? before.vision : !!patch.vision,
+      dark: patch.dark === undefined ? before.dark : !!patch.dark,
     };
     if (next.parentId === id) throw new HttpError(400, 'A map cannot be its own parent');
     if (next.parentId) await this.map(ctx, next.parentId);
-    await this.saveMap(next);
-    await this.emitMap(ctx, 'map.updated', next);
-    return next;
+    return await this.commitMap(ctx, next);
   }
 
   /** Adds or removes cells from a map layer: 'revealed' (fog of war) or 'walls'. */
@@ -481,9 +533,83 @@ export class Engine {
       else set.delete(cellKey(x!, y!));
     }
     const next = { ...map, [layer]: [...set] };
+    return await this.commitMap(ctx, next);
+  }
+
+  /** Saves a map after recomputing what the party sees, and tells everyone. */
+  private async commitMap(ctx: Ctx, map: GridMap): Promise<GridMap> {
+    const next = (await this.withVision(map)).map;
     await this.saveMap(next);
     await this.emitMap(ctx, 'map.updated', next);
     return next;
+  }
+
+  /**
+   * Recomputes `visible` from the party's tokens. Vision is shared: every player sees what any
+   * player-owned token sees, which keeps one public view of the map for all players. Cells that
+   * have been seen stay explored (`revealed`) after the party moves on.
+   */
+  private async withVision(map: GridMap): Promise<{ map: GridMap; changed: boolean }> {
+    if (!map.vision) return { map: map.visible.length ? { ...map, visible: [] } : map, changed: map.visible.length > 0 };
+    const all = await this.tokensOn(map.id);
+    const partyIds = new Set((await this.db.all<{ id: string }>(
+      `SELECT t.id FROM tokens t JOIN entities e ON e.id = t.entity_id
+       JOIN members m ON m.user_id = e.owner_id AND m.campaign_id = t.campaign_id
+       WHERE t.map_id = ? AND m.role = 'player'`, [map.id])).map((r) => r.id));
+    const visible = [...partyVision(map, all.filter((t) => partyIds.has(t.id)), all)];
+    const explored = new Set(map.revealed);
+    const before = explored.size;
+    for (const k of visible) explored.add(k);
+    const same = visible.length === map.visible.length && visible.every((k, i) => k === map.visible[i]);
+    const changed = !same || explored.size !== before;
+    return { map: changed ? { ...map, visible, revealed: [...explored] } : map, changed };
+  }
+
+  /** After a token change: update vision, and return the map to judge token visibility against. */
+  private async refreshVision(map: GridMap): Promise<{ map: GridMap; changed: boolean }> {
+    const result = await this.withVision(map);
+    if (result.changed) await this.saveMap(result.map);
+    return result;
+  }
+
+  async addDrawing(ctx: Ctx, mapId: string, input: unknown): Promise<Drawing> {
+    this.writer(ctx);
+    const map = await this.mapRaw(ctx, mapId);
+    if (map.drawings.length >= MAX_DRAWINGS) throw new HttpError(400, `A map can hold ${MAX_DRAWINGS} drawings. Erase some first.`);
+    const d = drawing(input, ctx.userId);
+    const next = { ...map, drawings: [...map.drawings, d] };
+    await this.saveMap(next);
+    await this.emitMap(ctx, 'map.updated', next);
+    return d;
+  }
+
+  /** Removes one drawing, or all of them when `drawingId` is null. Players can erase only their own. */
+  async removeDrawing(ctx: Ctx, mapId: string, drawingId: string | null) {
+    this.writer(ctx);
+    const map = await this.mapRaw(ctx, mapId);
+    const mine = (d: Drawing) => ctx.role === 'gm' || (!!ctx.userId && d.authorId === ctx.userId);
+    const target = map.drawings.filter((d) => (drawingId === null || d.id === drawingId) && mine(d));
+    if (drawingId !== null && !target.length) throw new HttpError(404, 'Drawing not found');
+    const gone = new Set(target.map((d) => d.id));
+    const next = { ...map, drawings: map.drawings.filter((d) => !gone.has(d.id)) };
+    await this.saveMap(next);
+    await this.emitMap(ctx, 'map.updated', next);
+  }
+
+  /** The stored map, for members who may see it. Unlike map(), nothing is filtered out. */
+  private async mapRaw(ctx: Ctx, id: string): Promise<GridMap> {
+    await this.map(ctx, id);
+    return mapFromRow(await this.db.get('SELECT * FROM maps WHERE id = ?', [id]));
+  }
+
+  async mapDistance(ctx: Ctx, id: string, a: unknown, b: unknown) {
+    const map = await this.map(ctx, id);
+    const steps = cellDistance(map.gridType, cell(a), cell(b));
+    return { cells: steps, distance: steps * map.cellUnits, unit: map.unitName };
+  }
+
+  async mapLineOfSight(ctx: Ctx, id: string, a: unknown, b: unknown): Promise<boolean> {
+    return lineOfSight(await this.mapRaw(ctx, id), cell(a), cell(b));
   }
 
   async deleteMap(ctx: Ctx, id: string) {
@@ -525,6 +651,7 @@ export class Engine {
     return this.upsert('tokens', {
       id: t.id, campaign_id: t.campaignId, map_id: t.mapId, entity_id: t.entityId, label: t.label,
       x: t.x, y: t.y, size: t.size, color: t.color, hidden: t.hidden ? 1 : 0,
+      image_url: t.imageUrl, sight: t.sight, light: t.light, darkvision: t.darkvision,
     });
   }
 
@@ -541,10 +668,15 @@ export class Engine {
       id: newId(), campaignId: ctx.campaignId, mapId: map.id, entityId: input.entityId ?? null,
       label: str(input.label, 'label', 60), x: int(input.x ?? 0, 'x', 0, map.cols - 1), y: int(input.y ?? 0, 'y', 0, map.rows - 1),
       size: int(input.size ?? 1, 'size', 1, 8), color: str(input.color ?? '#3d5a80', 'color', 30), hidden: !!input.hidden,
+      imageUrl: input.imageUrl ? str(input.imageUrl, 'imageUrl', 2000) : null,
+      sight: int(input.sight ?? 0, 'sight', 0, 200), light: int(input.light ?? 0, 'light', 0, 200),
+      darkvision: int(input.darkvision ?? 0, 'darkvision', 0, 200),
     };
     if (token.entityId) await this.entityRaw(ctx, token.entityId);
     await this.saveToken(token);
-    await this.emitToken(ctx, 'token.created', token, map, false);
+    const seen = await this.refreshVision(map);
+    await this.emitToken(ctx, 'token.created', token, seen.map, false);
+    if (seen.changed) await this.emitMap(ctx, 'map.updated', seen.map);
     return token;
   }
 
@@ -568,21 +700,29 @@ export class Engine {
       color: patch.color === undefined ? before.color : str(patch.color, 'color', 30),
       hidden: patch.hidden === undefined ? before.hidden : !!patch.hidden,
       entityId: patch.entityId === undefined ? before.entityId : patch.entityId,
+      imageUrl: patch.imageUrl === undefined ? before.imageUrl : patch.imageUrl ? str(patch.imageUrl, 'imageUrl', 2000) : null,
+      sight: patch.sight === undefined ? before.sight : int(patch.sight, 'sight', 0, 200),
+      light: patch.light === undefined ? before.light : int(patch.light, 'light', 0, 200),
+      darkvision: patch.darkvision === undefined ? before.darkvision : int(patch.darkvision, 'darkvision', 0, 200),
     };
     if (!isGm && map.walls.includes(cellKey(next.x, next.y))) throw new HttpError(400, 'A wall is in the way');
     if (next.entityId && next.entityId !== before.entityId) await this.entityRaw(ctx, next.entityId);
     await this.saveToken(next);
     const moved = next.x !== before.x || next.y !== before.y;
-    await this.emitToken(ctx, moved && moveOnly ? 'token.moved' : 'token.updated', next, map, visible,
+    const seen = await this.refreshVision(map);
+    await this.emitToken(ctx, moved && moveOnly ? 'token.moved' : 'token.updated', next, seen.map, visible,
       moved ? { from: { x: before.x, y: before.y } } : {});
+    if (seen.changed) await this.emitMap(ctx, 'map.updated', seen.map);
     return next;
   }
 
   async deleteToken(ctx: Ctx, id: string) {
     this.gm(ctx);
-    const { visible } = await this.tokenRaw(ctx, id);
+    const { visible, map } = await this.tokenRaw(ctx, id);
     await this.db.run('DELETE FROM tokens WHERE id = ?', [id]);
     await this.emit(ctx, 'token.deleted', { id }, visible ? vis({ id }) : vis(undefined));
+    const seen = await this.refreshVision(map);
+    if (seen.changed) await this.emitMap(ctx, 'map.updated', seen.map);
   }
 
   // ---- combat ---------------------------------------------------------------------------
