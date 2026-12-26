@@ -5,6 +5,9 @@
  *   /// <reference path="../../sdk/campaign-forge.d.ts" />
  *
  * Handlers are synchronous. There is no network, filesystem, timer or module access.
+ *
+ * A game master's script acts as a game master. A player's script runs once a game master has
+ * approved it, and acts as that player: it sees what they see and can change what they can change.
  */
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -14,11 +17,15 @@ interface Actor { type: 'user' | 'script' | 'system'; id: string; name: string }
 
 interface Entity {
   id: string; campaignId: string; kind: string; name: string; ownerId: string | null;
-  visibility: 'gm' | 'party'; data: Record<string, Json>; gmData: Record<string, Json>; updatedAt: number;
+  visibility: 'gm' | 'party'; data: Record<string, Json>;
+  /** Notes in Markdown. `[[Sheet name]]` links to another sheet. */
+  body: string;
+  /** Secret fields. Missing in a player's script. */
+  gmData?: Record<string, Json>; updatedAt: number;
 }
 interface EntityInput {
   name: string; kind?: string; ownerId?: string | null; visibility?: 'gm' | 'party';
-  data?: Record<string, Json>; gmData?: Record<string, Json>;
+  data?: Record<string, Json>; gmData?: Record<string, Json>; body?: string;
 }
 /** `data` and `gmData` are merged into the sheet key by key; a null value removes the key. */
 type EntityPatch = Partial<EntityInput>;
@@ -97,7 +104,31 @@ interface EventPayloads {
   'chat.message': { text: string };
   'dice.rolled': RollResult & { label: string; secret: boolean };
   'member.joined': { members: { userId: string; username: string; role: string }[] };
+  /** The game clock moved. `by` is in game minutes and is negative when it went back. */
+  'time.advanced': { time: number; by: number; date: GameDate };
+  'session.started': { session: Session };
+  'session.ended': { session: Session };
+  'session.saved': { session: Session };
 }
+/** A moment in the game world, read through the campaign's calendar. */
+interface GameDate {
+  /** Minutes since the start of year 1. */
+  time: number;
+  year: number; month: number; monthName: string; day: number; weekday: string; hour: number; minute: number;
+  /** For people, e.g. "Tuesday 14 March, year 3, 09:30". */
+  text: string;
+}
+interface Session {
+  id: string; title: string; scheduledAt: number | null; status: 'planned' | 'running' | 'done'; recap: string;
+  /** Preparation notes. Missing in a player's script. */
+  gmNotes?: string;
+  rsvps: Record<string, 'yes' | 'no' | 'maybe'>; startedAt: number | null; endedAt: number | null;
+}
+interface SheetTemplate {
+  id: string; kind: string; name: string;
+  fields: { key: string; label: string; type: 'number' | 'text' | 'longtext' | 'boolean' | 'select' | 'formula' | 'dice'; group?: string; options?: string[]; formula?: string; default?: Json }[];
+}
+
 interface GameEvent<P = any> { seq: number; type: string; payload: P; actor: Actor; ts: number }
 
 /** Run `handler` whenever an event of this type happens. Also accepts "token.*" and "*". */
@@ -126,6 +157,28 @@ declare const campaign: {
   members(): { userId: string; username: string; role: 'gm' | 'player' | 'spectator' }[];
   /** Puts a map on the table for the players. */
   setActiveMap(mapId: string): void;
+  /** Who this script acts as: a game master, or the player who wrote it. */
+  me(): { role: 'gm' | 'player'; userId: string | null };
+};
+
+/** The game world's clock. Moving it needs game master permissions and raises `time.advanced`. */
+declare const calendar: {
+  now(): GameDate;
+  /** Moves the clock by an amount of game time, e.g. `{ hours: 8 }`. Negative amounts go back. */
+  advance(amount: { years?: number; days?: number; hours?: number; minutes?: number }): GameDate;
+  /** Sets the clock to an exact number of minutes since the start of year 1. */
+  set(time: number): GameDate;
+};
+
+declare const sessions: {
+  list(): Session[];
+  /** The session being played right now, if any. */
+  current(): Session | null;
+};
+
+declare const templates: {
+  /** The typed fields of each kind of sheet. */
+  list(): SheetTemplate[];
 };
 
 declare const entities: {

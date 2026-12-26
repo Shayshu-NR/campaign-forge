@@ -16,31 +16,77 @@ A key acts as you, with your role in each campaign. Errors come back as
 
 ## Endpoints
 
-All paths start with `/api`. `:cid` is a campaign id. Request and response bodies are JSON.
+All paths start with `/api`. `:cid` is a campaign id. Request and response bodies are JSON
+unless noted. "GM" means a game master of the campaign; "admin" means a server administrator
+(the first account, and anyone they promote).
+
+### Accounts
 
 | Method and path | Does | Who |
 |---|---|---|
-| `POST /auth/register`, `POST /auth/login` | `{ username, password }` → `{ user, token }` | Anyone |
-| `POST /auth/logout` | Revokes the session token used | Signed in |
+| `POST /auth/register`, `POST /auth/login` | `{ username, password }` → `{ user, token }`. Repeated failures are answered with 429 for a while. | Anyone |
+| `POST /auth/logout` | Revokes the token used | Signed in |
+| `POST /auth/password` | `{ current, next }`. Signs out every other browser; API keys keep working. | Signed in |
+| `POST /auth/reset` | `{ token, password }`, with the token from a reset link | Anyone |
 | `GET /me` | The current user | Signed in |
 | `GET /tokens`, `POST /tokens`, `DELETE /tokens/:id` | List, create (`{ label }`), revoke API keys | Signed in |
+| `GET /admin/users` | Everyone with an account | Admin |
+| `PATCH /admin/users/:id` | `{ isAdmin }` | Admin |
+| `POST /admin/users/:id/reset` | → `{ token, expiresAt }`: a reset link, good for 24 hours, at `/#/reset/<token>` | Admin |
+
+### Campaigns and people
+
+| Method and path | Does | Who |
+|---|---|---|
 | `GET /campaigns`, `POST /campaigns` | List yours; create (`{ name, system?, description? }`) | Signed in |
 | `POST /campaigns/join` | `{ code }` joins as a player | Signed in |
 | `POST /campaigns/import` | Body is an export file; creates a new campaign | Signed in |
-| `GET /campaigns/:cid` | Snapshot: campaign, members, entities, maps, tokens, combat, log, `lastSeq` | Member |
-| `PATCH /campaigns/:cid` | `{ name?, system?, description?, activeMapId? }` | GM |
+| `GET /campaigns/:cid` | Snapshot: campaign, members, sheets, templates, sessions, maps, tokens, combat, log, `lastSeq` | Member |
+| `PATCH /campaigns/:cid` | `{ name?, system?, description?, activeMapId?, calendar? }` | GM |
 | `DELETE /campaigns/:cid` | Deletes the campaign | GM |
-| `GET /campaigns/:cid/export` | The campaign as a file | GM |
+| `GET /campaigns/:cid/export` | The campaign as one file | GM |
 | `POST /campaigns/:cid/invite` | Replaces the invite code | GM |
+| `GET /campaigns/:cid/members` | Who is in the campaign | Member |
 | `PATCH`, `DELETE /campaigns/:cid/members/:userId` | Change role (`{ role }`) or remove | GM |
 | `GET /campaigns/:cid/events?after=<seq>&limit=<n>` | Events after a sequence number, filtered for you | Member |
-| `GET`, `POST /campaigns/:cid/entities` | List (`?kind=`), create | Member; players create sheets they own |
+
+### Sheets, templates and the compendium
+
+| Method and path | Does | Who |
+|---|---|---|
+| `GET`, `POST /campaigns/:cid/entities` | List (`?kind=`); create (`{ name, kind?, data?, gmData?, body?, visibility?, ownerId? }`) | Member; players create sheets they own |
 | `GET`, `PATCH`, `DELETE /campaigns/:cid/entities/:id` | Read, merge-update, delete | Owner or GM to write |
-| `GET`, `POST /campaigns/:cid/maps` | List, create (`{ name, cols, rows, parentId?, backgroundUrl?, fogEnabled? }`) | GM to write |
+| `GET /campaigns/:cid/templates` | The templates, one per kind of sheet | Member |
+| `POST /campaigns/:cid/templates`, `PUT …/templates/:id` | `{ kind, name, fields: [{ key, label, type, group?, default?, options?, formula? }] }`. Types: `number`, `text`, `longtext`, `boolean`, `select`, `formula`, `dice`. | GM |
+| `DELETE /campaigns/:cid/templates/:id` | Removes the template; sheets keep their data | GM |
+| `GET /packs` | Installed compendium packs | Signed in |
+| `GET /packs/entries?q=&kind=&pack=&limit=&offset=` | Search entries | Signed in |
+| `GET /packs/entries/:id` | One entry with its data | Signed in |
+| `POST /packs`, `DELETE /packs/:id` | Install a pack file (`"format": "campaign-forge-pack/v1"`), remove a pack | Admin |
+| `POST /campaigns/:cid/compendium/:entryId` | Copies an entry into the campaign as a sheet. Body may override `{ name?, visibility?, ownerId?, data? }`. | GM, player |
+
+`PATCH` on a sheet merges `data` and `gmData` key by key; a `null` value removes the key.
+Formula fields are worked out by the server after every change and stored in `data`.
+
+### Maps, tokens and images
+
+| Method and path | Does | Who |
+|---|---|---|
+| `GET`, `POST /campaigns/:cid/maps` | List; create (`{ name, cols, rows, gridType?: "square" \| "hex", cellUnits?, unitName?, parentId?, backgroundUrl?, fogEnabled?, vision?, dark? }`) | GM to write |
 | `GET`, `PATCH`, `DELETE /campaigns/:cid/maps/:id` | Read, update, delete | GM to write |
 | `POST /campaigns/:cid/maps/:id/cells` | `{ layer: "revealed" \| "walls", cells: [[x, y], ...], on: true \| false }` | GM |
-| `GET`, `POST /campaigns/:cid/tokens` | List (`?mapId=`), create | GM to create |
-| `PATCH`, `DELETE /campaigns/:cid/tokens/:id` | Update or delete. Players may send only `{ x, y }` for tokens of sheets they own | See left |
+| `POST /campaigns/:cid/maps/:id/drawings` | `{ kind: "freehand" \| "line" \| "rect" \| "circle" \| "text", points: [x, y, ...], color?, text? }`, in cell units | GM, player |
+| `DELETE …/maps/:id/drawings/:did`, `DELETE …/maps/:id/drawings` | Erase one drawing, or all of yours (all of them, for a GM) | GM, player |
+| `GET`, `POST /campaigns/:cid/tokens` | List (`?mapId=`); create (`{ mapId, label, x, y, entityId?, size?, color?, hidden?, imageUrl?, sight?, light?, darkvision? }`) | GM to create |
+| `PATCH`, `DELETE /campaigns/:cid/tokens/:id` | Update or delete. Players may send only `{ x, y }` for tokens of sheets they own. | See left |
+| `POST /campaigns/:cid/assets` | Upload an image. The body is the image itself, with its `Content-Type` (PNG, JPEG, GIF or WebP, up to 8 MB). → `{ id, url }` | GM, player |
+| `GET /campaigns/:cid/assets`, `DELETE …/assets/:id` | List, delete uploads | Member; GM to delete |
+| `GET /assets/:id` | The image. No sign-in: the address is the secret. | Anyone with the address |
+
+### Play
+
+| Method and path | Does | Who |
+|---|---|---|
 | `GET /campaigns/:cid/combat` | Current combat | Member |
 | `POST /campaigns/:cid/combat/start` | `{ combatants: [{ name, initiative, tokenId?, entityId?, hidden? }] }` | GM |
 | `PUT /campaigns/:cid/combat` | Replace the combatant list | GM |
@@ -48,12 +94,67 @@ All paths start with `/api`. `:cid` is a campaign id. Request and response bodie
 | `POST /campaigns/:cid/combat/end` | End combat | GM |
 | `POST /campaigns/:cid/roll` | `{ expr, label?, secret?, entityId?, vars? }` → roll result | GM, player |
 | `POST /campaigns/:cid/chat` | `{ text }`; text starting with `!` runs a script command | GM, player |
-| `GET`, `POST /campaigns/:cid/scripts` | List, create (`{ name, source, enabled? }`) | GM |
-| `GET`, `PATCH`, `DELETE /campaigns/:cid/scripts/:id` | Read, update, delete | GM |
-| `GET /campaigns/:cid/scripts/:id/logs` | Last 100 log lines | GM |
-| `POST /campaigns/:cid/scripts/:id/run` | `{ command, args? }` runs one of the script's commands | GM |
+| `POST /campaigns/:cid/simulate` | `{ runs?: 1–200, maxRounds?, rerollInitiative?, autoBattle? }` → win rates, survival and one fight's log. Plays the current combat on a scratch copy. | GM |
+| `GET /campaigns/:cid/history` | `{ undo, redo }`: the steps that Undo and Redo would take | GM |
+| `POST /campaigns/:cid/undo`, `POST …/redo` | Take back, or put back, the last change | GM |
+| `GET /campaigns/:cid/replay?from=<seq>&to=<seq>` | `{ start, events }`: the table before `from`, and what happened after | GM |
 
-`PATCH` on an entity merges `data` and `gmData` key by key; a `null` value removes the key.
+### Time and sessions
+
+| Method and path | Does | Who |
+|---|---|---|
+| `GET /campaigns/:cid/time` | The game date: `{ time, year, month, monthName, day, weekday, hour, minute, text }` | Member |
+| `POST /campaigns/:cid/time` | Move the clock by `{ years?, days?, hours?, minutes? }`, or set `{ time }` in minutes since the start of year 1 | GM |
+| `GET`, `POST /campaigns/:cid/sessions` | List; plan one (`{ title, scheduledAt?, gmNotes?, recap? }`; times are ISO strings or milliseconds) | GM to write |
+| `PATCH`, `DELETE /campaigns/:cid/sessions/:id` | Update, delete | GM |
+| `POST /campaigns/:cid/sessions/:id/rsvp` | `{ answer: "yes" \| "no" \| "maybe" \| null }` for yourself | Member |
+| `POST …/sessions/:id/start`, `POST …/sessions/:id/end` | Start and end play. `end` accepts `{ recap? }`. The session records its first and last event for replay. | GM |
+
+### Scripts
+
+| Method and path | Does | Who |
+|---|---|---|
+| `GET`, `POST /campaigns/:cid/scripts` | List the scripts you may see; create (`{ name, source, enabled? }`). A player's script starts as `pending`. | GM, player |
+| `GET`, `PATCH`, `DELETE /campaigns/:cid/scripts/:id` | Read, update, delete | GM, or the script's author |
+| `POST /campaigns/:cid/scripts/:id/review` | `{ status: "approved" \| "rejected", note? }` | GM |
+| `GET /campaigns/:cid/scripts/:id/logs` | Last 100 log lines | GM, or the author |
+| `POST /campaigns/:cid/scripts/:id/run` | `{ command, args? }` runs one of the script's commands | GM, or the author |
+
+### Webhooks and sync
+
+| Method and path | Does | Who |
+|---|---|---|
+| `GET`, `POST /campaigns/:cid/webhooks` | List; create (`{ name, url, events?: ["dice.rolled", "token.*"], view?: "gm" \| "player" }`). The answer to a create is the only time the `secret` is shown. | GM |
+| `PATCH`, `DELETE /campaigns/:cid/webhooks/:id` | Update (`enabled`, `name`, `url`, `events`, `view`), delete | GM |
+| `POST /campaigns/:cid/webhooks/:id/test` | Sends a `webhook.test` event now → `{ ok, status, error }` | GM |
+| `GET /campaigns/:cid/webhooks/:id/deliveries` | Recent deliveries and their outcomes | GM |
+| `GET /campaigns/:cid/sync` | The campaign as one document with ids, for the [command line tool](cli.md) | GM |
+| `POST /campaigns/:cid/sync` | `{ format, changes: [{ type, id, base, next }], force?, dryRun? }` → what was created, updated and deleted, and any conflicts | GM |
+
+## Receiving webhooks
+
+Each delivery is a `POST` with the event as its JSON body (the same shape as a live event,
+below) and these headers:
+
+| Header | Value |
+|---|---|
+| `X-Campaign-Forge-Event` | The event type |
+| `X-Campaign-Forge-Delivery` | An id that stays the same across retries of one delivery |
+| `X-Campaign-Forge-Signature` | `sha256=` and the HMAC-SHA256 of the raw body, keyed with the webhook's secret |
+
+Check the signature before trusting a delivery:
+
+```ts
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function genuine(rawBody: string, header: string, secret: string) {
+  const expected = `sha256=${createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+  return header.length === expected.length && timingSafeEqual(Buffer.from(header), Buffer.from(expected));
+}
+```
+
+Answer with any 2xx status within 8 seconds. Anything else is retried twice, then recorded
+as failed. Deliveries for one webhook arrive in the order things happened.
 
 ## Live events
 

@@ -37,9 +37,11 @@ describe('game time', () => {
     const source = `
       on('time.advanced', (e) => { if (e.payload.by >= 480) chat.send('A long rest: it is now ' + e.payload.date.text); });
       command('rest', () => { calendar.advance({ hours: 8 }); });
-      command('when', () => chat.send(calendar.now().monthName + ' ' + calendar.now().day));
+      command('who', () => chat.send(campaign.me().role + ' with ' + templates.list().length + ' templates, session: ' + (sessions.current() || {}).title));
     `;
     expect((await gm.call('POST', `${base}/scripts`, { name: 'Clock', source })).body.error).toBeNull();
+    await gm.call('POST', `${base}/chat`, { text: '!who' });
+    expect((await gm.call('GET', base)).body.log.filter((e: any) => e.type === 'chat.message').at(-1).payload.text).toBe('gm with 0 templates, session: undefined');
     await gm.call('POST', `${base}/chat`, { text: '!rest' });
     const log = (await gm.call('GET', base)).body.log.filter((e: any) => e.type === 'chat.message').map((e: any) => e.payload.text);
     expect(log.at(-1)).toMatch(/^A long rest: it is now .*1 February, year 1, 16:30$/);

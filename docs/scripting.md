@@ -1,7 +1,9 @@
 # Scripting
 
-Scripts are TypeScript that runs on the server and reacts to what happens in a campaign. Game
-masters write them under **Scripts** in a campaign. They take effect as soon as they are saved.
+Scripts are TypeScript that runs on the server and reacts to what happens in a campaign. Write
+them under **Scripts** in a campaign. A game master's script takes effect as soon as it is
+saved. A player's script waits for a game master to approve it; see
+[Scripts by players](#scripts-by-players).
 
 ```ts
 // React to an event.
@@ -26,8 +28,9 @@ command('heal', (args, ctx) => {
 - The top level of a script may only call `on(...)` and `command(...)`. Everything else belongs
   inside handlers.
 - Each handler run starts from a clean slate. Keep anything you need between runs in `state`.
-- A run is stopped after 1 second or 32 MB of memory.
-- Scripts act with game master permissions and see everything, including secret fields.
+- A run is stopped after 1 second of its own running time or 32 MB of memory.
+- A game master's script acts with game master permissions and sees everything, including
+  secret fields. A player's script acts as that player.
 - Events caused by a script trigger scripts too, up to 8 levels deep. A script that reacts to its
   own events must have a condition that eventually stops it.
 - Types are stripped, not checked, when you save. For checking and completion, write scripts in
@@ -59,6 +62,11 @@ receives `{ seq, type, payload, actor, ts }`; `actor.type` is `'user'`, `'script
 | `dice.rolled` | the roll result, plus `label` and `secret` |
 | `campaign.updated` | `{ campaign }` |
 | `member.joined`, `member.updated` | `{ members }` |
+| `template.saved`, `template.deleted` | `{ template }`, `{ id }` |
+| `time.advanced` | `{ time, by, date }`: the clock moved `by` game minutes (negative when it went back) |
+| `session.started`, `session.ended`, `session.saved` | `{ session }` |
+
+Events about scripts themselves (`script.*`) and about undo (`history.*`) do not reach scripts.
 
 ## API
 
@@ -69,15 +77,55 @@ The full signatures are in [`sdk/campaign-forge.d.ts`](../sdk/campaign-forge.d.t
 | `roll(expr, options?)` | Rolls and logs. Options: `label`, `secret`, `silent`, `entityId`, `vars` |
 | `chat` | `send(text)`, `whisperGm(text)` |
 | `entities` | `list(kind?)`, `get(id)`, `find(name)`, `create(input)`, `update(id, patch)`, `remove(id)` |
-| `maps` | `list()`, `get(id)`, `active()`, `create(input)`, `update(id, patch)`, `reveal(id, cells)`, `hide(id, cells)`, `addWalls(id, cells)`, `removeWalls(id, cells)`, `remove(id)` |
+| `maps` | `list()`, `get(id)`, `active()`, `create(input)`, `update(id, patch)`, `reveal(id, cells)`, `hide(id, cells)`, `addWalls(id, cells)`, `removeWalls(id, cells)`, `draw(id, drawing)`, `erase(id, drawingId?)`, `distance(id, from, to)`, `lineOfSight(id, from, to)`, `remove(id)` |
 | `tokens` | `list(mapId?)`, `get(id)`, `at(mapId, x, y)`, `create(input)`, `update(id, patch)`, `move(id, x, y)`, `remove(id)` |
 | `combat` | `get()`, `start(combatants)`, `update(combatants)`, `next()`, `end()` |
-| `campaign` | `get()`, `members()`, `setActiveMap(mapId)` |
+| `campaign` | `get()`, `members()`, `setActiveMap(mapId)`, `me()`: who the script acts as |
+| `calendar` | `now()`, `advance({ years?, days?, hours?, minutes? })`, `set(time)` |
+| `sessions` | `list()`, `current()`: the session being played, or `null` |
+| `templates` | `list()` |
+| `compendium` | `search(query, { kind?, pack?, limit? })`, `get(id)`, `find(name, kind?)`, `add(id, overrides?)`: copies an entry into the campaign as a sheet |
 | `state` | `get(key)`, `set(key, value)`: JSON values kept per script |
 | `log(...values)` | Writes to the script's output |
 
-`entities.update` merges `data` and `gmData` key by key. Set a key to `null` to remove it.
-Cells are `[x, y]` pairs or `"x,y"` strings, counted from the top-left cell `0,0`.
+`entities.update` merges `data` and `gmData` key by key. Set a key to `null` to remove it. A
+sheet's notes are its `body`, in Markdown, where `[[Sheet name]]` links to another sheet.
+Cells are `[x, y]` pairs or `"x,y"` strings, counted from the top-left cell `0,0`. On hex maps
+rows are offset: odd rows sit half a cell to the right. `maps.distance` counts cells the way
+the grid does and also gives the distance in the map's units.
+
+## Scripts by players
+
+Players can write scripts too. They are for a player's own corner of the game: a command that
+rolls their attack and subtracts the spell slot, a reminder at the start of their turn.
+
+- A new script, and every change to its code, waits until a game master approves it. The game
+  master sees who wrote it and reads the code first.
+- Once approved it acts as its author, whoever sets it off. It can read what the author can
+  see, change what the author could change by hand, and hears events as the author would: no
+  hidden sheets, no secret rolls, no `gmData`.
+- `campaign.me()` returns `{ role, userId }` for the author, for scripts shared between tables.
+
+```ts
+// A player's script: "!sneak" rolls stealth with their own sheet.
+command('sneak', () => {
+  const mine = entities.list().find((e) => e.ownerId === campaign.me().userId);
+  if (mine) roll('1d20+@dex_mod', { entityId: mine.id, label: `${mine.name} sneaks` });
+});
+```
+
+## Trying a fight before you run it
+
+Set up combat, then open **Simulate this fight** under the initiative list. The server copies
+the campaign, plays the fight the number of times you ask with your game master scripts running,
+and reports how often each side wins and who survives. Nothing in the real campaign changes.
+
+By default the simulator adds [`auto-battle.ts`](../examples/scripts/auto-battle.ts), which
+makes each creature attack a random enemy using `hp`, `ac` and `attacks` (or `attack_bonus` and
+`damage`) from its sheet. Sides come from a sheet's `side` field; without one, players' sheets
+and `character` sheets are the party and everything else is a monster. To test your own
+tactics, install your own version of that script and pass `autoBattle: false` to
+`POST /simulate`.
 
 ## Dice expressions
 
@@ -98,3 +146,5 @@ Cells are `[x, y]` pairs or `"x,y"` strings, counted from the top-left cell `0,0
 | [`ongoing-effects.ts`](../examples/scripts/ongoing-effects.ts) | Effects with a duration, applied at the start of a turn |
 | [`cave-generator.ts`](../examples/scripts/cave-generator.ts) | Procedural map generation |
 | [`monster-chase.ts`](../examples/scripts/monster-chase.ts) | Enemy movement each round |
+| [`long-rest.ts`](../examples/scripts/long-rest.ts) | Game time: resting, healing and torches burning down |
+| [`auto-battle.ts`](../examples/scripts/auto-battle.ts) | A whole fight played by script; what the simulator uses |

@@ -3,17 +3,26 @@
 A self-hosted virtual tabletop and campaign manager for people who would rather script their
 game than click through it. It works with any game system: D&D, Pathfinder, or your own rules.
 
-- **Live table**: a shared grid map with tokens, walls and fog of war, an initiative tracker, and
-  a dice and chat log, synced to everyone in real time.
+- **Live table**: a shared square or hex map with tokens, walls, fog of war, line of sight and
+  light, drawing and measuring tools, an initiative tracker, and a dice and chat log, synced to
+  everyone as it happens.
 - **Roles and secrets**: game masters, players and spectators. Hidden tokens, GM-only sheets and
   secret fields are filtered on the server, so they never reach a player's browser.
-- **System-agnostic sheets**: characters, monsters, items, places and quests are free-form
-  sheets. Number fields work as dice variables (`1d20+@str`).
+- **Sheets for anything**: characters, monsters, items, places and quests are free-form sheets.
+  Templates give a kind of sheet typed fields, formulas (`floor((@str - 10) / 2)`) and roll
+  buttons. Every sheet has notes that link to other sheets with `[[their name]]`.
+- **Compendium**: installable rule packs. The D&D 5e SRD (monsters, spells, equipment, classes
+  and more, under CC BY 4.0) ships with the server.
 - **Scripting**: TypeScript that runs on the server in a WebAssembly sandbox and reacts to what
-  happens at the table. Traps, monster behaviour, ongoing effects, map generation.
-- **API**: everything the app does goes through a documented HTTP and WebSocket API with
-  personal API keys.
-- **Campaign as a file**: export a whole campaign to JSON, keep it in Git, import it elsewhere.
+  happens at the table. Traps, monster behaviour, ongoing effects, map generation. Players can
+  write scripts too; a game master approves each one and it runs with its author's permissions.
+- **Sessions and time**: plan sessions, collect answers, keep preparation notes, write recaps,
+  and replay any session from the event log. An in-game calendar with your own months.
+- **Undo, replay and simulation**: step back through changes, watch what happened, and play a
+  fight a hundred times against your scripts before you run it.
+- **Open at every edge**: an HTTP and WebSocket API with personal keys, signed outgoing
+  webhooks, and a command line tool that keeps a campaign as a folder of files you can put in
+  Git.
 
 ## Run it
 
@@ -23,26 +32,33 @@ With Docker:
 docker compose up -d
 ```
 
-Then open http://localhost:3000 and create the first account. Data lives in the
-`campaign-forge-data` volume as a single SQLite file.
+Then open http://localhost:3000 and create the first account. The first account is the server's
+administrator. Data lives in the `campaign-forge-data` volume: a SQLite file and uploaded images.
 
 Without Docker (Node 22 and pnpm 10):
 
 ```sh
 pnpm install
-pnpm build      # builds the web client
+pnpm build      # builds the web client and the command line tool
 pnpm start      # serves the app and API on http://localhost:3000
 ```
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORT` | `3000` | Port to listen on |
-| `DATABASE_PATH` | `./data/campaign-forge.db` | SQLite database file |
+| `PORT`, `HOST` | `3000`, `0.0.0.0` | Where to listen |
+| `DATABASE_PATH` | `./data/campaign-forge.db` | SQLite database file (relative to `apps/server`) |
 | `DATABASE_URL` | unset | A `postgres://` URL. When set, PostgreSQL is used instead of SQLite. |
+| `ASSETS_DIR` | `./data/assets` | Where uploaded map backgrounds and token art are kept |
+| `PACKS_DIR` | `packs` | Compendium packs installed at startup. Point it at an empty folder for none. |
 | `ALLOW_REGISTRATION` | `true` | Set to `false` to stop new sign-ups. The first account can always be created. |
+| `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy, so sign-in limits count the visitor's address rather than the proxy's |
+| `WEBHOOK_ALLOW_PRIVATE` | `false` | Set to `true` to let webhooks call addresses on your own network |
 
 Put it behind a reverse proxy with TLS before exposing it to the internet. The proxy must pass
 WebSocket upgrades for `/api/`.
+
+There is no email. When someone forgets their password, an administrator makes them a reset
+link under **Account → Accounts on this server** and passes it on.
 
 ## A first script
 
@@ -62,26 +78,44 @@ on('token.moved', (e) => {
 Anything with a sheet that moves onto cell 5,4 now takes damage. More in
 [docs/scripting.md](docs/scripting.md) and [examples/scripts](examples/scripts).
 
+## A campaign as files
+
+```sh
+pnpm cli login http://localhost:3000
+pnpm cli pull "Lost Mine" lost-mine
+cd lost-mine && git init          # sheets, maps, scripts and notes as JSON, TypeScript and Markdown
+# ...edit...
+pnpm cli push
+```
+
+A push sends only what you changed and tells you if someone changed the same thing at the table
+in the meantime. See [docs/cli.md](docs/cli.md).
+
 ## Develop
 
 ```sh
 pnpm dev        # API on :3000, web client with hot reload on :5173
-pnpm test       # dice engine, state reducer, API, permissions and sandbox tests
+pnpm test       # dice, grids, formulas, the API, permissions, the sandbox, sync
 pnpm typecheck
 ```
 
+Server tests run on SQLite by default. To run them on PostgreSQL, set `TEST_DATABASE_URL` and
+run `pnpm --filter @campaign-forge/server test:postgres`.
+
 | Path | What it is |
 |---|---|
-| `packages/core` | Shared types, the dice engine, and the reducer that folds events into client state |
-| `apps/server` | Fastify API, SQLite storage, the game engine, and the script sandbox |
+| `packages/core` | Shared types, the dice engine, grid geometry and vision, templates, the calendar, notes parsing, and the reducer that folds events into client state |
+| `apps/server` | Fastify API, storage, the game engine, the script sandbox, webhooks, the simulator |
 | `apps/web` | React client |
+| `apps/cli` | The `campaign-forge` command line tool |
 | `sdk/campaign-forge.d.ts` | Types for the script API, for writing scripts in your own editor |
 | `examples/scripts` | Example scripts, type-checked and loaded by the test suite |
-| `docs` | [Architecture](docs/architecture.md), [scripting](docs/scripting.md), [API](docs/api.md) |
+| `packs` | Compendium packs that ship with the server; `tools/build-srd-pack.mjs` rebuilds the SRD pack |
+| `docs` | [Architecture](docs/architecture.md), [scripting](docs/scripting.md), [API](docs/api.md), [command line](docs/cli.md) |
 
 ## Status
 
-Version 0.1. The core loop works and is tested; see the roadmap in
-[docs/architecture.md](docs/architecture.md) for what is not built yet.
+Version 0.2. Everything on the original roadmap is built and tested; what could come next is
+listed at the end of [docs/architecture.md](docs/architecture.md).
 
-MIT licensed.
+MIT licensed. The bundled SRD pack is CC BY 4.0; see [packs/NOTICE.md](packs/NOTICE.md).

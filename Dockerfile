@@ -9,7 +9,7 @@ COPY apps/cli/package.json apps/cli/
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm --filter @campaign-forge/web build
-ENV NODE_ENV=production DATABASE_PATH=/data/campaign-forge.db PORT=3000
+ENV NODE_ENV=production DATABASE_PATH=/data/campaign-forge.db ASSETS_DIR=/data/assets PORT=3000
 VOLUME /data
 EXPOSE 3000
 CMD ["pnpm", "start"]

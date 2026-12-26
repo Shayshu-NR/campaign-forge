@@ -38,7 +38,8 @@ const PRELUDE = `
     log: (...a) => call('log', text(a)),
     roll: (expr, opts) => call('roll', { expr, opts }),
     chat: { send: (t) => call('chat.send', { text: String(t) }), whisperGm: (t) => call('chat.send', { text: String(t), gmOnly: true }) },
-    campaign: { get: () => call('campaign.get'), members: () => call('campaign.members'), setActiveMap: (id) => call('campaign.setActiveMap', { id }) },
+    campaign: { get: () => call('campaign.get'), members: () => call('campaign.members'), setActiveMap: (id) => call('campaign.setActiveMap', { id }), me: () => call('me') },
+    templates: { list: () => call('templates.list') },
     entities: {
       list: (kind) => call('entities.list', { kind }),
       get: (id) => call('entities.get', { id }),
