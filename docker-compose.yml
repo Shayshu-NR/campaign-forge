@@ -1,0 +1,14 @@
+services:
+  campaign-forge:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - campaign-forge-data:/data
+    environment:
+      # Set to "false" once everyone has an account. The first account can always be created.
+      ALLOW_REGISTRATION: "true"
+    restart: unless-stopped
+
+volumes:
+  campaign-forge-data:

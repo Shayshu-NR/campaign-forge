@@ -1,0 +1,167 @@
+import { transformSync } from 'esbuild';
+import { getQuickJS, shouldInterruptAfterDeadline, type QuickJSWASMModule } from 'quickjs-emscripten';
+
+/**
+ * Campaign scripts run inside QuickJS compiled to WebAssembly. A script gets no Node APIs, no
+ * network and no filesystem: its only way out is the single `__host(op, json)` function, which
+ * the runner maps onto permission-checked engine commands. Every run has a time and memory limit.
+ */
+
+let quickjs: QuickJSWASMModule | null = null;
+export async function initSandbox() {
+  quickjs ??= await getQuickJS();
+}
+
+export const LIMITS = { timeoutMs: 1000, memoryBytes: 32 * 1024 * 1024, stackBytes: 512 * 1024 };
+
+/** Builds the script-facing API on top of `__host`. Runs inside the sandbox. */
+const PRELUDE = `
+(() => {
+  const subs = [], cmds = {};
+  const host = globalThis.__host;
+  delete globalThis.__host;
+  const call = (op, args) => {
+    const r = JSON.parse(host(op, JSON.stringify(args === undefined ? null : args)));
+    if (r.error) throw new Error(r.error);
+    return r.value;
+  };
+  const text = (a) => a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? String(x) : JSON.stringify(x))).join(' ');
+  const matches = (pattern, type) => pattern === '*' || pattern === type || (pattern.endsWith('.*') && type.startsWith(pattern.slice(0, -1)));
+  const api = {
+    on: (type, fn) => { subs.push([String(type), fn]); },
+    command: (name, fn) => { cmds[String(name).toLowerCase()] = fn; },
+    log: (...a) => call('log', text(a)),
+    roll: (expr, opts) => call('roll', { expr, opts }),
+    chat: { send: (t) => call('chat.send', { text: String(t) }), whisperGm: (t) => call('chat.send', { text: String(t), gmOnly: true }) },
+    campaign: { get: () => call('campaign.get'), members: () => call('campaign.members'), setActiveMap: (id) => call('campaign.setActiveMap', { id }) },
+    entities: {
+      list: (kind) => call('entities.list', { kind }),
+      get: (id) => call('entities.get', { id }),
+      find: (name) => call('entities.list', {}).find((e) => e.name.toLowerCase() === String(name).toLowerCase()) || null,
+      create: (input) => call('entities.create', input),
+      update: (id, patch) => call('entities.update', { id, patch }),
+      remove: (id) => call('entities.remove', { id }),
+    },
+    maps: {
+      list: () => call('maps.list'),
+      get: (id) => call('maps.get', { id }),
+      active: () => call('maps.active'),
+      create: (input) => call('maps.create', input),
+      update: (id, patch) => call('maps.update', { id, patch }),
+      reveal: (id, cells) => call('maps.cells', { id, layer: 'revealed', cells, on: true }),
+      hide: (id, cells) => call('maps.cells', { id, layer: 'revealed', cells, on: false }),
+      addWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: true }),
+      removeWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: false }),
+      remove: (id) => call('maps.remove', { id }),
+    },
+    tokens: {
+      list: (mapId) => call('tokens.list', { mapId }),
+      get: (id) => call('tokens.get', { id }),
+      at: (mapId, x, y) => call('tokens.list', { mapId }).filter((t) => x >= t.x && x < t.x + t.size && y >= t.y && y < t.y + t.size),
+      create: (input) => call('tokens.create', input),
+      update: (id, patch) => call('tokens.update', { id, patch }),
+      move: (id, x, y) => call('tokens.update', { id, patch: { x, y } }),
+      remove: (id) => call('tokens.remove', { id }),
+    },
+    combat: {
+      get: () => call('combat.get'),
+      start: (combatants) => call('combat.start', { combatants }),
+      update: (combatants) => call('combat.update', { combatants }),
+      next: () => call('combat.next'),
+      end: () => call('combat.end'),
+    },
+    state: { get: (key) => call('state.get', { key }), set: (key, value) => call('state.set', { key, value }) },
+  };
+  Object.assign(globalThis, api);
+  globalThis.console = { log: api.log, info: api.log, warn: api.log, error: api.log };
+  globalThis.__meta = () => JSON.stringify({ subscriptions: [...new Set(subs.map((s) => s[0]))], commands: Object.keys(cmds) });
+  globalThis.__dispatch = (kind, name, json) => {
+    const p = JSON.parse(json);
+    if (kind === 'command') {
+      if (!cmds[name]) throw new Error('This script has no command "' + name + '"');
+      cmds[name](p.args, p.ctx);
+    } else {
+      for (const [pattern, fn] of subs) if (matches(pattern, name)) fn(p);
+    }
+  };
+})();
+`;
+
+/** TypeScript in, plain JavaScript out. Types are stripped, not checked. */
+export function compile(source: string): string {
+  // A bare "export {};" is how TypeScript files opt out of sharing a global scope; it is harmless, so drop it.
+  const body = source.replace(/^\s*export\s*\{\s*\}\s*;?\s*$/gm, '');
+  if (/^\s*(import|export)\s/m.test(body)) throw new Error('Scripts cannot use import or export. The campaign API is available as globals.');
+  return transformSync(body, { loader: 'ts', target: 'es2020' }).code;
+}
+
+export interface Invocation {
+  kind: 'event' | 'command';
+  name: string;
+  payload: unknown;
+}
+
+export interface RunResult {
+  subscriptions: string[];
+  commands: string[];
+  error: string | null;
+}
+
+/**
+ * Evaluates a script in a fresh VM, then optionally dispatches one event or command to it.
+ * With no invocation this only discovers what the script registers, and `host` is never called.
+ */
+export function runScript(js: string, host: (op: string, args: any) => unknown, invocation?: Invocation, timeoutMs = LIMITS.timeoutMs): RunResult {
+  if (!quickjs) throw new Error('initSandbox() has not been called');
+  const runtime = quickjs.newRuntime();
+  runtime.setMemoryLimit(LIMITS.memoryBytes);
+  runtime.setMaxStackSize(LIMITS.stackBytes);
+  runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + timeoutMs));
+  const vm = runtime.newContext();
+  const result: RunResult = { subscriptions: [], commands: [], error: null };
+
+  const evaluate = (code: string, file: string): string | undefined => {
+    const r = vm.evalCode(code, file);
+    if (r.error) {
+      const err = vm.dump(r.error);
+      r.error.dispose();
+      const message = typeof err === 'object' && err ? `${err.name ?? 'Error'}: ${err.message ?? ''}` : String(err);
+      throw new Error(/interrupted/i.test(message) ? `Stopped after running longer than ${timeoutMs} ms` : message);
+    }
+    const value = vm.dump(r.value);
+    r.value.dispose();
+    return typeof value === 'string' ? value : undefined;
+  };
+
+  try {
+    const hostFn = vm.newFunction('__host', (opHandle, argsHandle) => {
+      let reply: string;
+      try {
+        const value = host(vm.getString(opHandle), JSON.parse(vm.getString(argsHandle)));
+        reply = JSON.stringify({ value: value === undefined ? null : value });
+      } catch (err) {
+        reply = JSON.stringify({ error: (err as Error).message || 'Host call failed' });
+      }
+      return vm.newString(reply);
+    });
+    vm.setProp(vm.global, '__host', hostFn);
+    hostFn.dispose();
+
+    evaluate(PRELUDE, 'prelude.js');
+    evaluate(js, 'script.ts');
+    Object.assign(result, JSON.parse(evaluate('__meta()', 'meta.js') ?? '{}'));
+    if (invocation) {
+      evaluate(
+        `__dispatch(${JSON.stringify(invocation.kind)}, ${JSON.stringify(invocation.name)}, ${JSON.stringify(JSON.stringify(invocation.payload ?? null))})`,
+        'dispatch.js',
+      );
+      runtime.executePendingJobs();
+    }
+  } catch (err) {
+    result.error = (err as Error).message;
+  } finally {
+    vm.dispose();
+    runtime.dispose();
+  }
+  return result;
+}
