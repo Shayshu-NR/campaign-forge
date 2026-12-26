@@ -34,9 +34,9 @@ function Shape({ d, onClick }: { d: Pick<Drawing, 'kind' | 'points' | 'color' | 
   return <polyline points={p.join(' ')} {...common} />;
 }
 
-export function Board({ snap, base }: PanelProps) {
+export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOnly?: boolean }) {
   const isGm = snap.role === 'gm';
-  const canWrite = snap.role !== 'spectator';
+  const canWrite = snap.role !== 'spectator' && !readOnly;
   const [viewId, setViewId] = useState<string | null>(null);
   const map = snap.maps.find((m) => m.id === (isGm ? viewId ?? snap.campaign.activeMapId : snap.campaign.activeMapId)) ?? (isGm ? snap.maps[0] : undefined);
   const [tool, setTool] = useState<Tool>('move');
@@ -89,7 +89,7 @@ export function Board({ snap, base }: PanelProps) {
     return { unexplored: cellsPath(unexplored), dim: cellsPath(dim) };
   }, [map?.fogEnabled, map?.vision, map?.revealed, map?.visible, map?.cols, map?.rows, type]);
 
-  if (!map) return <section className="board-empty">{isGm ? <MapForm base={base} first /> : <p>The game master has not put a map on the table yet.</p>}</section>;
+  if (!map) return <section className="board-empty">{readOnly ? <p>There was no map on the table at this point.</p> : isGm ? <MapForm base={base} first /> : <p>The game master has not put a map on the table yet.</p>}</section>;
 
   const owns = (t: Token) => isGm || (!!t.entityId && snap.entities.find((e) => e.id === t.entityId)?.ownerId === snap.me.id);
   const pointAt = (e: PointerEvent) => {
@@ -160,11 +160,11 @@ export function Board({ snap, base }: PanelProps) {
             {snap.maps.map((m) => <option key={m.id} value={m.id}>{m.name}{m.id === snap.campaign.activeMapId ? ' (on the table)' : ''}</option>)}
           </select>
         ) : <strong>{map.name}</strong>}
-        {isGm && map.id !== snap.campaign.activeMapId && (
+        {isGm && !readOnly && map.id !== snap.campaign.activeMapId && (
           <button className="primary" onClick={() => run(() => api('PATCH', base, { activeMapId: map.id }))}>Show this map to players</button>
         )}
         <div className="tools" role="toolbar" aria-label="Map tools">
-          {TOOLS.filter((t) => (isGm || !t.gm) && (canWrite || t.id === 'move' || t.id === 'measure')).map((t) => (
+          {TOOLS.filter((t) => (isGm || !t.gm) && (canWrite || t.id === 'measure' || (t.id === 'move' && !readOnly))).map((t) => (
             <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setRuler(null); }}>{t.label}</button>
           ))}
         </div>
@@ -180,6 +180,7 @@ export function Board({ snap, base }: PanelProps) {
           <button onClick={() => confirm('Erase every drawing on this map?') && run(() => api('DELETE', `${base}/maps/${map.id}/drawings`))}>Erase all drawings</button>
         )}
         <span className="spacer" />
+        {isGm && !readOnly && <UndoRedo base={base} seq={lastEvent?.seq ?? 0} />}
         <button onClick={() => setZoom(Math.max(16, zoom - 8))} aria-label="Zoom out">−</button>
         <button onClick={() => setZoom(Math.min(96, zoom + 8))} aria-label="Zoom in">+</button>
       </div>
@@ -242,7 +243,7 @@ export function Board({ snap, base }: PanelProps) {
           )}
         </svg>
       </div>
-      {isGm && (
+      {isGm && !readOnly && (
         <div className="board-foot">
           {sel ? <TokenEditor key={sel.id} token={sel} base={base} entities={snap.entities} showVision={map.vision} onDone={() => setSelected(null)} />
             : <NewToken base={base} mapId={map.id} entities={snap.entities} count={tokens.length} cols={map.cols} />}
@@ -260,6 +261,33 @@ export function Board({ snap, base }: PanelProps) {
         </div>
       )}
     </section>
+  );
+}
+
+const ACTION: Record<string, string> = {
+  'token.moved': 'move', 'token.created': 'new token', 'token.updated': 'token change', 'token.deleted': 'token removal',
+  'map.created': 'new map', 'map.updated': 'map change', 'map.deleted': 'map removal', 'entity.created': 'new sheet', 'entity.updated': 'sheet change',
+  'entity.deleted': 'sheet removal', 'combat.started': 'start of combat', 'combat.updated': 'combat change', 'combat.ended': 'end of combat',
+  'turn.started': 'turn', 'round.started': 'turn', 'campaign.updated': 'campaign change', 'template.saved': 'template change', 'template.deleted': 'template removal',
+  'chat.message': 'command',
+};
+interface HistoryEntry { label: string; actor: { name: string } | null }
+
+/** Steps back and forward through changes to maps, tokens, sheets and combat. Game masters only. */
+function UndoRedo({ base, seq }: { base: string; seq: number }) {
+  const [state, setState] = useState<{ undo: HistoryEntry | null; redo: HistoryEntry | null }>({ undo: null, redo: null });
+  const { error, busy, run } = useAction();
+  useEffect(() => {
+    const timer = setTimeout(() => api('GET', `${base}/history`).then(setState, () => {}), 250);
+    return () => clearTimeout(timer);
+  }, [base, seq]);
+  const name = (e: HistoryEntry | null) => (e ? `${ACTION[e.label] ?? e.label}${e.actor ? ` by ${e.actor.name}` : ''}` : '');
+  return (
+    <div className="tools" role="group" aria-label="History">
+      <button disabled={!state.undo || busy} title={state.undo ? `Undo the ${name(state.undo)}` : 'Nothing to undo'} onClick={() => run(async () => setState(await api('POST', `${base}/undo`)))}>Undo</button>
+      <button disabled={!state.redo || busy} title={state.redo ? `Redo the ${name(state.redo)}` : 'Nothing to redo'} onClick={() => run(async () => setState(await api('POST', `${base}/redo`)))}>Redo</button>
+      {error && <span className="error" role="alert">{error}</span>}
+    </div>
   );
 }
 

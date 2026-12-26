@@ -70,8 +70,9 @@ export function useCampaign(id: string) {
           apply([...missed, ...(buffer ?? [])].sort((a, b) => a.seq - b.seq));
           buffer = null;
           setLive(true);
-        } else if (e.type?.startsWith('member.')) {
-          // A role change alters what this client may see, so start again from a fresh snapshot.
+        } else if (e.type?.startsWith('member.') || e.type?.startsWith('history.')) {
+          // A role change alters what this client may see, and an undo rewinds things it may not
+          // have been told about, so start again from a fresh snapshot.
           ws!.close();
         } else if (buffer) buffer.push(e);
         else apply([e]);

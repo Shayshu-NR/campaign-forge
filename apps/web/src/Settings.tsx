@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
+import { Webhooks } from './Webhooks';
 
 const ROLE_LABEL = { gm: 'Game master', player: 'Player', spectator: 'Spectator' } as const;
 
@@ -73,6 +74,7 @@ export function Settings({ snap, base }: PanelProps) {
           ))}
         </ul>
       </section>
+      {snap.role === 'gm' && <Webhooks base={base} />}
       <section>
         <h2>API keys</h2>
         <p className="muted">A key acts as you in every campaign you belong to. Send it as an <code>Authorization: Bearer</code> header. The API is documented in docs/api.md.</p>

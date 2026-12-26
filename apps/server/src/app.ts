@@ -10,6 +10,8 @@ import { openDb, type Db } from './db.js';
 import { Engine, viewFor, type Ctx, type StoredEvent } from './engine.js';
 import { initSandbox } from './sandbox.js';
 import { ScriptRunner } from './scripts.js';
+import { Simulator } from './simulator.js';
+import { Webhooks, type WebhookOptions } from './webhooks.js';
 import { HttpError, str } from './util.js';
 
 export interface AppOptions {
@@ -24,6 +26,7 @@ export interface AppOptions {
   assetsDir: string;
   /** A folder of compendium pack files to install at start-up. */
   packsDir?: string;
+  webhooks?: WebhookOptions;
 }
 
 export interface App {
@@ -31,6 +34,7 @@ export interface App {
   engine: Engine;
   scripts: ScriptRunner;
   compendium: Compendium;
+  webhooks: Webhooks;
   db: Db;
 }
 
@@ -48,6 +52,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
   const scripts = new ScriptRunner(engine);
   const assets = new Assets(db, options.assetsDir);
   const compendium = new Compendium(db, engine);
+  const webhooks = new Webhooks(db, engine, options.webhooks);
+  const simulator = new Simulator(engine);
   scripts.compendium = compendium;
   if (options.packsDir) {
     const installed = await compendium.installFolder(options.packsDir);
@@ -63,7 +69,10 @@ export async function buildApp(options: AppOptions): Promise<App> {
     app.log.error(err);
     return reply.status(500).send({ error: 'Something went wrong on the server' });
   });
-  app.addHook('onClose', () => db.close());
+  app.addHook('onClose', async () => {
+    await webhooks.close();
+    await db.close();
+  });
   app.addContentTypeParser(/^image\//, { parseAs: 'buffer', bodyLimit: MAX_IMAGE_BYTES }, (_req, payload, next) => next(null, payload));
 
   const bearer = (req: Req) => {
@@ -188,6 +197,18 @@ export async function buildApp(options: AppOptions): Promise<App> {
   }));
   app.post('/api/campaigns/:cid/chat', done((ctx, req) => engine.chat(ctx, body(req).text)));
 
+  // The fights run outside the campaign lock, on a scratch copy, so the table stays usable.
+  app.post('/api/campaigns/:cid/simulate', async (req) => simulator.run(await inCampaign((ctx) => simulator.prepare(ctx, body(req)))(req)));
+
+  // ---- webhooks ---------------------------------------------------------------------------
+  app.get('/api/campaigns/:cid/webhooks', inCampaign((ctx) => webhooks.list(ctx)));
+  app.post('/api/campaigns/:cid/webhooks', inCampaign((ctx, req) => webhooks.create(ctx, body(req))));
+  app.patch('/api/campaigns/:cid/webhooks/:id', inCampaign((ctx, req) => webhooks.update(ctx, p(req).id, body(req))));
+  app.delete('/api/campaigns/:cid/webhooks/:id', done((ctx, req) => webhooks.remove(ctx, p(req).id)));
+  app.get('/api/campaigns/:cid/webhooks/:id/deliveries', inCampaign((ctx, req) => webhooks.deliveries(ctx, p(req).id)));
+  // Not under the campaign lock: a slow receiver must not hold up the table.
+  app.post('/api/campaigns/:cid/webhooks/:id/test', async (req) => webhooks.test(await engine.ctxForUser(p(req).cid, await user(req)), p(req).id));
+
   // ---- undo, redo and replay -------------------------------------------------------------
   app.get('/api/campaigns/:cid/history', inCampaign((ctx) => engine.history(ctx)));
   app.post('/api/campaigns/:cid/undo', inCampaign((ctx) => engine.undo(ctx)));
@@ -256,5 +277,5 @@ export async function buildApp(options: AppOptions): Promise<App> {
   }
 
   // Not returned bare: a Fastify instance is thenable, and an async function would await it.
-  return { app, engine, scripts, db, compendium };
+  return { app, engine, scripts, db, compendium, webhooks };
 }

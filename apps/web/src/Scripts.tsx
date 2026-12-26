@@ -23,12 +23,14 @@ command('hello', (args, ctx) => {
 
 const extensions = [javascript({ typescript: true })];
 
-function Editor({ script, base, lastEvent, onChange, onGone }: { script: ScriptInfo; base: string; lastEvent: PanelProps['lastEvent']; onChange: (s: ScriptInfo) => void; onGone: () => void }) {
+function Editor({ script, base, lastEvent, isGm, onChange, onGone }: { script: ScriptInfo; base: string; isGm: boolean; lastEvent: PanelProps['lastEvent']; onChange: (s: ScriptInfo) => void; onGone: () => void }) {
   const [name, setName] = useState(script.name);
   const [source, setSource] = useState(script.source);
   const [logs, setLogs] = useState<ScriptLog[]>([]);
   const [args, setArgs] = useState('');
+  const [note, setNote] = useState('');
   const { error, busy, run } = useAction();
+  const review = (status: 'approved' | 'rejected') => run(async () => onChange(await api('POST', `${url}/review`, { status, note })));
   const url = `${base}/scripts/${script.id}`;
   const dirty = name !== script.name || source !== script.source;
   const loadLogs = () => api<ScriptLog[]>('GET', `${url}/logs`).then(setLogs, () => {});
@@ -52,6 +54,28 @@ function Editor({ script, base, lastEvent, onChange, onGone }: { script: ScriptI
         <button className="danger" onClick={() => confirm(`Delete the script "${script.name}"?`) && run(() => api('DELETE', url)).then((ok) => ok && onGone())}>Delete</button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
+      {script.runAs === 'player' && (isGm ? (
+        <div className={`review ${script.status}`}>
+          <p>
+            <strong>{script.authorName ?? 'A player'} wrote this script.</strong> It runs as {script.authorName ?? 'them'}: it sees only what they can see
+            and can change only what they could change by hand. {script.status === 'pending' ? 'It will not run until you approve it. Read it first.'
+              : script.status === 'approved' ? 'You approved this version. If they change the code, it waits for you again.' : 'You rejected it, so it is not running.'}
+          </p>
+          <div className="row">
+            <input className="grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note for the author (optional)" aria-label="Note for the author" />
+            {script.status !== 'approved' && <button className="primary" disabled={busy || dirty} onClick={() => review('approved')}>Approve</button>}
+            {script.status !== 'rejected' && <button className="danger" disabled={busy} onClick={() => review('rejected')}>{script.status === 'approved' ? 'Withdraw approval' : 'Reject'}</button>}
+          </div>
+        </div>
+      ) : (
+        <div className={`review ${script.status}`}>
+          <p>
+            {script.status === 'pending' ? 'Waiting for a game master to approve this script. It will not run until then.'
+              : script.status === 'approved' ? 'Approved and running. Changing the code sends it back for approval.' : 'A game master rejected this script. Change it to send it back for another look.'}
+            {script.reviewNote && <> Their note: “{script.reviewNote}”</>}
+          </p>
+        </div>
+      ))}
       {script.error && <pre className="error script-error" role="alert">This script is not running. {script.error}</pre>}
       <div className="editor">
         <CodeMirror value={source} onChange={setSource} extensions={extensions} height="100%" basicSetup={{ foldGutter: false }} />
@@ -67,7 +91,7 @@ function Editor({ script, base, lastEvent, onChange, onGone }: { script: ScriptI
             <div className="row">
               <input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="arguments" aria-label="Command arguments" />
               {script.commands.map((c) => (
-                <button key={c} disabled={dirty || !!script.error} title={dirty ? 'Save the script first' : `Run !${c}`}
+                <button key={c} disabled={dirty || !!script.error || script.status !== 'approved'} title={dirty ? 'Save the script first' : script.status !== 'approved' ? 'Needs approval first' : `Run !${c}`}
                   onClick={() => run(() => api('POST', `${url}/run`, { command: c, args: args.split(/\s+/).filter(Boolean) })).then(loadLogs)}>
                   Run !{c}
                 </button>
@@ -85,11 +109,14 @@ function Editor({ script, base, lastEvent, onChange, onGone }: { script: ScriptI
   );
 }
 
-export function Scripts({ base, lastEvent }: PanelProps) {
+export function Scripts({ snap, base, lastEvent }: PanelProps) {
+  const isGm = snap.role === 'gm';
   const [scripts, setScripts] = useState<ScriptInfo[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const { error, run } = useAction();
-  useEffect(() => void run(async () => setScripts(await api('GET', `${base}/scripts`))), [base]);
+  // Reload when a script is sent for review or reviewed, so both sides see it without refreshing.
+  const reviewSeq = lastEvent?.type === 'script.submitted' || lastEvent?.type === 'script.reviewed' ? lastEvent.seq : 0;
+  useEffect(() => void run(async () => setScripts(await api('GET', `${base}/scripts`))), [base, reviewSeq]);
   const script = scripts.find((s) => s.id === selected);
 
   const create = () => run(async () => {
@@ -103,13 +130,18 @@ export function Scripts({ base, lastEvent }: PanelProps) {
       <aside className="split-list">
         <button className="primary" onClick={create}>New script</button>
         {error && <p className="error" role="alert">{error}</p>}
-        {scripts.length === 0 && <p className="muted">Scripts are TypeScript that runs on the server in a sandbox, with game master permissions. Use them for traps, monster behaviour, auras, or anything you would otherwise track by hand.</p>}
+        {scripts.length === 0 && <p className="muted">{isGm
+          ? 'Scripts are TypeScript that runs on the server in a sandbox, with game master permissions. Use them for traps, monster behaviour, auras, or anything you would otherwise track by hand.'
+          : 'Scripts are TypeScript that runs on the server in a sandbox. Yours act as you: they can see and change only what you can. A game master approves each one before it runs.'}</p>}
         <ul className="pick">
           {scripts.map((s) => (
             <li key={s.id}>
               <button aria-current={s.id === selected} onClick={() => setSelected(s.id)}>
                 {s.name}
                 {s.error ? <span className="tag bad">error</span> : !s.enabled && <span className="tag">off</span>}
+                {s.status === 'pending' && <span className="tag bad">{isGm ? 'needs review' : 'waiting for review'}</span>}
+                {s.status === 'rejected' && <span className="tag">rejected</span>}
+                {isGm && s.runAs === 'player' && s.status === 'approved' && <span className="tag">by {s.authorName}</span>}
               </button>
             </li>
           ))}
@@ -117,7 +149,7 @@ export function Scripts({ base, lastEvent }: PanelProps) {
       </aside>
       <main className="split-main">
         {script ? (
-          <Editor key={script.id} script={script} base={base} lastEvent={lastEvent}
+          <Editor key={`${script.id}:${script.status}`} script={script} base={base} lastEvent={lastEvent} isGm={isGm}
             onChange={(s) => setScripts(scripts.map((x) => (x.id === s.id ? s : x)))}
             onGone={() => { setScripts(scripts.filter((x) => x.id !== script.id)); setSelected(null); }} />
         ) : <p className="muted">Pick a script, or start a new one.</p>}

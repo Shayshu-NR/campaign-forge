@@ -4,6 +4,49 @@ import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
 
+interface Report {
+  runs: number; draws: number; averageRounds: number; maxRounds: number; ms: number; errors: string[]; sampleLog: string[];
+  sides: { side: string; wins: number; winRate: number }[];
+  combatants: { name: string; side: string; survivalRate: number; averageHp: number; startingHp: number }[];
+}
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+/** Plays the current fight many times on a scratch copy and shows how it tends to end. */
+function Simulation({ base }: { base: string }) {
+  const [report, setReport] = useState<Report | null>(null);
+  const [runs, setRuns] = useState(50);
+  const { error, busy, run } = useAction();
+  return (
+    <details className="simulation">
+      <summary>Simulate this fight</summary>
+      <p className="muted">Plays the fight out on a copy, with your scripts and a simple attack-the-enemy script, and counts who wins. Nothing here changes.</p>
+      <div className="row">
+        <label className="inline">Fights<input className="narrow" type="number" min={1} max={200} value={runs} onChange={(e) => setRuns(Number(e.target.value))} /></label>
+        <button disabled={busy} onClick={() => run(async () => setReport(await api('POST', `${base}/simulate`, { runs })))}>{busy ? 'Simulating…' : 'Run simulation'}</button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {report && (
+        <div className="stack" role="status">
+          {report.errors.length > 0 && <p className="error">A script failed during the simulation, so treat these numbers with care: {report.errors[0]}</p>}
+          <ul className="sim-sides">
+            {report.sides.map((s) => (
+              <li key={s.side}><span className="sim-name">{s.side}</span><span className="sim-bar"><span style={{ width: pct(s.winRate) }} /></span><span>wins {pct(s.winRate)}</span></li>
+            ))}
+          </ul>
+          <p className="muted">{report.runs} fights, {report.averageRounds} rounds on average{report.draws ? `, ${report.draws} undecided after ${report.maxRounds} rounds` : ''}.</p>
+          <table className="sim-table">
+            <thead><tr><th>Combatant</th><th>Survives</th><th>Hit points left</th></tr></thead>
+            <tbody>
+              {report.combatants.map((c, i) => <tr key={i}><td>{c.name}</td><td>{pct(c.survivalRate)}</td><td>{c.averageHp} of {c.startingHp}</td></tr>)}
+            </tbody>
+          </table>
+          <details><summary>One of the fights, blow by blow</summary><ol className="sim-log">{report.sampleLog.map((l, i) => <li key={i}>{l}</li>)}</ol></details>
+        </div>
+      )}
+    </details>
+  );
+}
+
 export function CombatPanel({ snap, base }: PanelProps) {
   const isGm = snap.role === 'gm';
   const { combat } = snap;
@@ -40,6 +83,7 @@ export function CombatPanel({ snap, base }: PanelProps) {
             {(isGm || myTurn) && <button className="primary" onClick={() => run(() => api('POST', `${base}/combat/next`))}>{isGm ? 'Next turn' : 'End my turn'}</button>}
             {isGm && <button onClick={() => run(() => api('POST', `${base}/combat/end`))}>End combat</button>}
           </div>
+          {isGm && <Simulation base={base} />}
         </>
       ) : setup ? (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); run(() => api('POST', `${base}/combat/start`, { combatants: setup })).then((ok) => ok && setSetup(null)); }}>

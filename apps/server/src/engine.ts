@@ -1133,17 +1133,17 @@ export class Engine {
       entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
       maps: (await this.listMapsRaw(ctx.campaignId)).map(({ campaignId: _c, ...m }) => m),
       tokens: (await this.listTokens(ctx)).map(({ campaignId: _c, ...t }) => t),
-      scripts: (await this.db.all('SELECT name, source, enabled FROM scripts WHERE campaign_id = ?', [ctx.campaignId]) as any[])
-        .map((s) => ({ name: s.name, source: s.source, enabled: !!s.enabled })),
+      combat: await this.combat(ctx.campaignId),
+      scripts: (await this.db.all('SELECT name, source, enabled, run_as, status FROM scripts WHERE campaign_id = ? ORDER BY name', [ctx.campaignId]) as any[])
+        .map((s) => ({ name: s.name, source: s.source, enabled: !!s.enabled, runAs: s.run_as as 'gm' | 'player', status: s.status as string })),
     };
   }
 
   /** Creates a new campaign from an export file. Ids are regenerated and references remapped. */
-  async importCampaign(user: User, file: any, saveScript: (ctx: Ctx, input: any) => Promise<unknown>): Promise<Campaign> {
+  async importCampaign(user: User, file: any, saveScript: (ctx: Ctx, input: any) => Promise<unknown>, ids = new Map<string, string>()): Promise<Campaign> {
     if (obj(file, 'file').format !== 'campaign-forge/v1') throw new HttpError(400, 'This is not a Campaign Forge export (format "campaign-forge/v1")');
     const campaign = await this.createCampaign(user, obj(file.campaign, 'campaign'));
     const ctx = await this.ctxForUser(campaign.id, user);
-    const ids = new Map<string, string>();
     for (const t of file.templates ?? []) await this.saveTemplate(ctx, t);
     for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
     const maps: any[] = file.maps ?? [];
@@ -1155,10 +1155,18 @@ export class Engine {
     }
     for (const m of maps) if (m.parentId && ids.has(m.parentId)) await this.updateMap(ctx, ids.get(m.id)!, { parentId: ids.get(m.parentId) });
     for (const t of file.tokens ?? [])
-      if (ids.has(t.mapId)) await this.createToken(ctx, { ...t, mapId: ids.get(t.mapId), entityId: ids.get(t.entityId) ?? null });
+      if (ids.has(t.mapId)) ids.set(t.id, (await this.createToken(ctx, { ...t, mapId: ids.get(t.mapId), entityId: ids.get(t.entityId) ?? null })).id);
     const active = ids.get(file.campaign.activeMapId);
     if (active) await this.updateCampaign(ctx, { activeMapId: active });
-    for (const s of file.scripts ?? []) await saveScript(ctx, s);
+    if (file.combat?.active && Array.isArray(file.combat.combatants)) {
+      const combatants = this.combatants(file.combat.combatants.map((c: any) => ({ ...c, id: undefined, entityId: ids.get(c.entityId) ?? null, tokenId: ids.get(c.tokenId) ?? null })));
+      const index = Math.max(0, file.combat.combatants.findIndex((c: any) => c.id === file.combat.currentId));
+      await this.saveCombat(ctx, { active: true, round: int(file.combat.round ?? 1, 'round', 0, 100000), currentId: combatants[index]?.id ?? null, combatants }, 'combat.updated');
+    }
+    // Scripts come last, so they do not react to the campaign being put together. The importer
+    // becomes the author of every script, so a script a player wrote arrives switched off: it
+    // would otherwise gain game master authority that nobody decided to give it.
+    for (const s of file.scripts ?? []) await saveScript(ctx, { ...s, enabled: s.runAs === 'player' ? false : s.enabled });
     return await this.campaign(campaign.id, true);
   }
 }

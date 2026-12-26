@@ -18,6 +18,7 @@ const { app } = await buildApp({
   assetsDir: resolve(process.env.ASSETS_DIR ?? './data/assets'),
   // The packs that ship with the server (the 5e SRD). Set PACKS_DIR to an empty folder to install none.
   packsDir: resolve(process.env.PACKS_DIR ?? resolve(here, '../../../packs')),
+  webhooks: { allowPrivate: process.env.WEBHOOK_ALLOW_PRIVATE === 'true' },
   logger: true,
   trustProxy: process.env.TRUST_PROXY === 'true',
 });
