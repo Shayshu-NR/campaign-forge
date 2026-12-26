@@ -188,12 +188,19 @@ export async function buildApp(options: AppOptions): Promise<App> {
   }));
   app.post('/api/campaigns/:cid/chat', done((ctx, req) => engine.chat(ctx, body(req).text)));
 
+  // ---- undo, redo and replay -------------------------------------------------------------
+  app.get('/api/campaigns/:cid/history', inCampaign((ctx) => engine.history(ctx)));
+  app.post('/api/campaigns/:cid/undo', inCampaign((ctx) => engine.undo(ctx)));
+  app.post('/api/campaigns/:cid/redo', inCampaign((ctx) => engine.redo(ctx)));
+  app.get('/api/campaigns/:cid/replay', inCampaign((ctx, req, u) => engine.replay(ctx, u, Number(q(req).from) || 0, Number(q(req).to) || 0)));
+
   // ---- scripts ----------------------------------------------------------------------------
   app.get('/api/campaigns/:cid/scripts', inCampaign((ctx) => scripts.list(ctx)));
   app.post('/api/campaigns/:cid/scripts', inCampaign((ctx, req) => scripts.create(ctx, body(req))));
   app.get('/api/campaigns/:cid/scripts/:id', inCampaign((ctx, req) => scripts.get(ctx, p(req).id)));
   app.patch('/api/campaigns/:cid/scripts/:id', inCampaign((ctx, req) => scripts.update(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/scripts/:id', done((ctx, req) => scripts.remove(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/scripts/:id/review', inCampaign((ctx, req) => scripts.review(ctx, p(req).id, body(req))));
   app.get('/api/campaigns/:cid/scripts/:id/logs', inCampaign((ctx, req) => scripts.logs(ctx, p(req).id)));
   app.post('/api/campaigns/:cid/scripts/:id/run', inCampaign((ctx, req) => scripts.runCommand(ctx, p(req).id, body(req).command, body(req).args)));
 

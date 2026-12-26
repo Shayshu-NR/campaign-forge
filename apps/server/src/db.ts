@@ -194,6 +194,47 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX pack_entries_lookup ON pack_entries (pack_id, kind, name_key);
   `,
+  // 6: player scripts, webhooks, undo history
+  `
+  ALTER TABLE scripts ADD COLUMN author_id TEXT;
+  ALTER TABLE scripts ADD COLUMN run_as TEXT NOT NULL DEFAULT 'gm';
+  ALTER TABLE scripts ADD COLUMN status TEXT NOT NULL DEFAULT 'approved';
+  ALTER TABLE scripts ADD COLUMN review_note TEXT NOT NULL DEFAULT '';
+  CREATE TABLE webhooks (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    events TEXT NOT NULL,
+    view TEXT NOT NULL DEFAULT 'gm',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at BIGINT NOT NULL
+  );
+  CREATE TABLE webhook_deliveries (
+    id {{serial}},
+    webhook_id TEXT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    seq BIGINT NOT NULL,
+    ok INTEGER NOT NULL,
+    status INTEGER,
+    error TEXT,
+    attempts INTEGER NOT NULL,
+    ts BIGINT NOT NULL
+  );
+  CREATE INDEX webhook_deliveries_hook ON webhook_deliveries (webhook_id, id);
+  CREATE TABLE history (
+    id {{serial}},
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    changes TEXT NOT NULL,
+    redo TEXT,
+    undone INTEGER NOT NULL DEFAULT 0,
+    ts BIGINT NOT NULL
+  );
+  CREATE INDEX history_campaign ON history (campaign_id, id);
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

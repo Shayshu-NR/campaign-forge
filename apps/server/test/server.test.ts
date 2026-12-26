@@ -139,11 +139,11 @@ describe('roles and secrets', () => {
   it('stops players doing GM things and spectators doing anything', async () => {
     const { gm, player, base, map } = await table();
     expect((await player.call('POST', `${base}/maps`, { name: 'x' })).status).toBe(403);
-    expect((await player.call('POST', `${base}/scripts`, { name: 'x', source: '' })).status).toBe(403);
     expect((await player.call('GET', `${base}/export`)).status).toBe(403);
     expect((await player.call('POST', `${base}/tokens`, { mapId: map.id, label: 'x' })).status).toBe(403);
     await gm.call('PATCH', `${base}/members/${player.id}`, { role: 'spectator' });
     expect((await player.call('POST', `${base}/roll`, { expr: '1d20' })).status).toBe(403);
+    expect((await player.call('POST', `${base}/scripts`, { name: 'x', source: '' })).status).toBe(403);
     expect((await gm.call('PATCH', `${base}/members/${gm.id}`, { role: 'player' })).status).toBe(400);
   });
 });

@@ -147,6 +147,14 @@ export interface ScriptInfo {
   commands: string[];
   error: string | null;
   updatedAt: number;
+  /** Who wrote it. Null for scripts made before authors were recorded. */
+  authorId: string | null;
+  authorName: string | null;
+  /** "gm" scripts act with game master authority. "player" scripts act as their author and see only what the author sees. */
+  runAs: 'gm' | 'player';
+  /** A player's script runs only once a game master has approved the exact source it has now. */
+  status: 'pending' | 'approved' | 'rejected';
+  reviewNote: string;
 }
 
 export interface ScriptLog {

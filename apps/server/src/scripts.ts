@@ -1,8 +1,8 @@
 import type { ScriptInfo, ScriptLog } from '@campaign-forge/core';
 import type { Compendium } from './compendium.js';
-import type { Ctx, Engine, StoredEvent } from './engine.js';
+import { viewFor, type Ctx, type Engine, type StoredEvent } from './engine.js';
 import { compile, runScript, type Invocation } from './sandbox.js';
-import { HttpError, newId, str } from './util.js';
+import { HttpError, newId, oneOf, str } from './util.js';
 
 /** Events caused by a script acting on an event caused by a script... stop here. */
 const MAX_DEPTH = 8;
@@ -12,7 +12,9 @@ const LOG_KEEP = 300;
 const fromRow = (r: any): ScriptInfo => ({
   id: r.id, campaignId: r.campaign_id, name: r.name, source: r.source, enabled: !!r.enabled,
   subscriptions: JSON.parse(r.subscriptions), commands: JSON.parse(r.commands), error: r.error, updatedAt: r.updated_at,
+  authorId: r.author_id, authorName: r.author_name ?? null, runAs: r.run_as, status: r.status, reviewNote: r.review_note,
 });
+const SELECT = 'SELECT s.*, u.username AS author_name FROM scripts s LEFT JOIN users u ON u.id = s.author_id';
 
 const matches = (pattern: string, type: string) =>
   pattern === '*' || pattern === type || (pattern.endsWith('.*') && type.startsWith(pattern.slice(0, -1)));
@@ -43,21 +45,24 @@ export class ScriptRunner {
   }
 
   private gm(ctx: Ctx) {
-    if (ctx.role !== 'gm') throw new HttpError(403, 'Only the game master can manage scripts');
+    if (ctx.role !== 'gm') throw new HttpError(403, 'Only the game master can do that');
   }
 
   // ---- management -----------------------------------------------------------------------
+  // Game masters manage every script. Players write their own, which run as them once approved.
 
   async list(ctx: Ctx): Promise<ScriptInfo[]> {
-    this.gm(ctx);
-    return (await this.db.all('SELECT * FROM scripts WHERE campaign_id = ? ORDER BY name', [ctx.campaignId]) as any[]).map(fromRow);
+    if (ctx.role === 'spectator') throw new HttpError(403, 'Spectators cannot use scripts');
+    const all = (await this.db.all(`${SELECT} WHERE s.campaign_id = ? ORDER BY s.name`, [ctx.campaignId])).map(fromRow);
+    return ctx.role === 'gm' ? all : all.filter((s) => s.authorId === ctx.userId);
   }
 
   async get(ctx: Ctx, id: string): Promise<ScriptInfo> {
-    this.gm(ctx);
-    const row = await this.db.get('SELECT * FROM scripts WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
-    if (!row) throw new HttpError(404, 'Script not found');
-    return fromRow(row);
+    const row = await this.db.get(`${SELECT} WHERE s.id = ? AND s.campaign_id = ?`, [id, ctx.campaignId]);
+    const script = row ? fromRow(row) : null;
+    // Someone else's script looks exactly like a missing one to a player.
+    if (!script || ctx.role === 'spectator' || (ctx.role !== 'gm' && script.authorId !== ctx.userId)) throw new HttpError(404, 'Script not found');
+    return script;
   }
 
   /** Compiles the source and does a dry run to learn which events and commands it registers. */
@@ -71,24 +76,51 @@ export class ScriptRunner {
   }
 
   async create(ctx: Ctx, input: any): Promise<ScriptInfo> {
-    this.gm(ctx);
+    if (ctx.role === 'spectator') throw new HttpError(403, 'Spectators cannot use scripts');
+    const isGm = ctx.role === 'gm';
     const source = str(input.source ?? '', 'source', MAX_SOURCE, 0);
     const info = await this.analyse(source);
     const id = newId();
-    await this.db.run('INSERT INTO scripts (id, campaign_id, name, source, enabled, subscriptions, commands, error, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, ctx.campaignId, str(input.name, 'name', 80), source, input.enabled === false ? 0 : 1,
-      JSON.stringify(info.subscriptions), JSON.stringify(info.commands), info.error, Date.now()]);
-    return await this.get(ctx, id);
+    await this.db.run(
+      `INSERT INTO scripts (id, campaign_id, name, source, enabled, subscriptions, commands, error, updated_at, author_id, run_as, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, ctx.campaignId, str(input.name, 'name', 80), source, input.enabled === false ? 0 : 1,
+        JSON.stringify(info.subscriptions), JSON.stringify(info.commands), info.error, Date.now(),
+        ctx.userId, isGm ? 'gm' : 'player', isGm ? 'approved' : 'pending']);
+    const script = await this.get(ctx, id);
+    if (!isGm) await this.engine.emit(ctx, 'script.submitted', { scriptId: id, name: script.name, author: ctx.actor.name }, { audience: 'gm' });
+    return script;
   }
 
   async update(ctx: Ctx, id: string, patch: any): Promise<ScriptInfo> {
     const before = await this.get(ctx, id);
     const source = patch.source === undefined ? before.source : str(patch.source, 'source', MAX_SOURCE, 0);
     const info = await this.analyse(source);
-    await this.db.run('UPDATE scripts SET name = ?, source = ?, enabled = ?, subscriptions = ?, commands = ?, error = ?, updated_at = ? WHERE id = ?', [patch.name === undefined ? before.name : str(patch.name, 'name', 80), source,
+    // Approval covers one exact source. When its author changes it, a game master must look again.
+    const resubmit = ctx.role !== 'gm' && source !== before.source;
+    await this.db.run(
+      'UPDATE scripts SET name = ?, source = ?, enabled = ?, subscriptions = ?, commands = ?, error = ?, updated_at = ?, status = ?, review_note = ? WHERE id = ?',
+      [patch.name === undefined ? before.name : str(patch.name, 'name', 80), source,
         (patch.enabled === undefined ? before.enabled : !!patch.enabled) ? 1 : 0,
-        JSON.stringify(info.subscriptions), JSON.stringify(info.commands), info.error, Date.now(), id]);
+        JSON.stringify(info.subscriptions), JSON.stringify(info.commands), info.error, Date.now(),
+        resubmit ? 'pending' : before.status, resubmit ? '' : before.reviewNote, id]);
     this.compiled.delete(id);
-    return await this.get(ctx, id);
+    const script = await this.get(ctx, id);
+    if (resubmit) await this.engine.emit(ctx, 'script.submitted', { scriptId: id, name: script.name, author: ctx.actor.name }, { audience: 'gm' });
+    return script;
+  }
+
+  /** A game master approves or rejects a player's script, with an optional note for its author. */
+  async review(ctx: Ctx, id: string, input: any): Promise<ScriptInfo> {
+    this.gm(ctx);
+    const before = await this.get(ctx, id);
+    if (before.runAs !== 'player') throw new HttpError(400, 'Only scripts written by players need a review');
+    const status = oneOf(input.status, 'status', ['approved', 'rejected'] as const);
+    await this.db.run('UPDATE scripts SET status = ?, review_note = ? WHERE id = ?', [status, str(input.note ?? '', 'note', 500, 0), id]);
+    const script = await this.get(ctx, id);
+    await this.engine.emit(ctx, 'script.reviewed', { scriptId: id, name: script.name, status, note: script.reviewNote },
+      { audience: script.authorId ? [script.authorId] : 'gm' });
+    return script;
   }
 
   async remove(ctx: Ctx, id: string) {
@@ -105,7 +137,7 @@ export class ScriptRunner {
   // ---- execution ------------------------------------------------------------------------
 
   private async enabled(campaignId: string): Promise<ScriptInfo[]> {
-    return (await this.db.all('SELECT * FROM scripts WHERE campaign_id = ? AND enabled = 1 AND error IS NULL ORDER BY name', [campaignId]) as any[])
+    return (await this.db.all(`${SELECT} WHERE s.campaign_id = ? AND s.enabled = 1 AND s.error IS NULL AND s.status = 'approved' ORDER BY s.name`, [campaignId]))
       .map(fromRow);
   }
 
@@ -117,15 +149,21 @@ export class ScriptRunner {
         await this.log(script, 'error', `Skipped "${event.type}": scripts triggered each other more than ${MAX_DEPTH} levels deep`);
         continue;
       }
-      const { seq, type, payload, actor, ts } = event;
-      await this.execute(script, { kind: 'event', name: type, payload: { seq, type, payload, actor, ts } }, event.depth + 1);
+      // A player's script hears only what its author is allowed to see, redacted the same way.
+      const ctx = await this.ctxFor(script, event.depth + 1);
+      const seen = ctx && (script.runAs === 'gm' ? event : viewFor(event, ctx.role, ctx.userId));
+      if (!ctx || !seen) continue;
+      const { seq, type, payload, actor, ts } = seen;
+      await this.execute(ctx, script, { kind: 'event', name: type, payload: { seq, type, payload, actor, ts } });
     }
   }
 
   private async onCommand(ctx: Ctx, name: string, args: string[]): Promise<boolean> {
     const script = (await this.enabled(ctx.campaignId)).find((s) => s.commands.includes(name));
     if (!script) return false;
-    await this.execute(script, { kind: 'command', name, payload: { args, ctx: { user: { id: ctx.actor.id, name: ctx.actor.name }, role: ctx.role } } }, ctx.depth + 1);
+    const runCtx = await this.ctxFor(script, ctx.depth + 1);
+    if (!runCtx) return false;
+    await this.execute(runCtx, script, { kind: 'command', name, payload: { args, ctx: { user: { id: ctx.actor.id, name: ctx.actor.name }, role: ctx.role } } });
     return true;
   }
 
@@ -133,10 +171,13 @@ export class ScriptRunner {
   async runCommand(ctx: Ctx, id: string, nameIn: unknown, args: unknown): Promise<{ error: string | null }> {
     const script = await this.get(ctx, id);
     if (script.error) throw new HttpError(400, `Fix the script first: ${script.error}`);
+    if (script.status !== 'approved') throw new HttpError(400, 'A game master has to approve this script before it can run');
     const name = str(nameIn, 'command', 80).toLowerCase();
     if (!script.commands.includes(name)) throw new HttpError(400, `This script has no command "${name}"`);
     const list = Array.isArray(args) ? args.map(String) : [];
-    return { error: await this.execute(script, { kind: 'command', name, payload: { args: list, ctx: { user: { id: ctx.actor.id, name: ctx.actor.name }, role: ctx.role } } }, 1) };
+    const runCtx = await this.ctxFor(script, 1);
+    if (!runCtx) throw new HttpError(400, 'The author of this script is no longer in the campaign');
+    return { error: await this.execute(runCtx, script, { kind: 'command', name, payload: { args: list, ctx: { user: { id: ctx.actor.id, name: ctx.actor.name }, role: ctx.role } } }) };
   }
 
   private async log(script: ScriptInfo, level: 'log' | 'error', message: string) {
@@ -144,18 +185,31 @@ export class ScriptRunner {
     await this.db.run('DELETE FROM script_logs WHERE script_id = ? AND id <= (SELECT MAX(id) FROM script_logs WHERE script_id = ?) - ?', [script.id, script.id, LOG_KEEP]);
   }
 
-  private async execute(script: ScriptInfo, invocation: Invocation, depth: number): Promise<string | null> {
-    // Scripts act with game master authority: only GMs can install them.
-    const ctx: Ctx = { campaignId: script.campaignId, role: 'gm', userId: null, depth, actor: { type: 'script', id: script.id, name: script.name } };
+  /**
+   * Who a script acts as. A game master's script has game master authority. A player's script
+   * acts as its author, with the author's current role, so every permission check and every
+   * visibility rule applies to it exactly as it would to the author. Null when the author has left.
+   */
+  private async ctxFor(script: ScriptInfo, depth: number): Promise<Ctx | null> {
+    const actor = { type: 'script' as const, id: script.id, name: script.name };
+    if (script.runAs === 'gm') return { campaignId: script.campaignId, role: 'gm', userId: null, depth, actor };
+    const role = script.authorId ? await this.engine.roleOf(script.campaignId, script.authorId) : null;
+    if (!role || role === 'spectator') return null;
+    return { campaignId: script.campaignId, role, userId: script.authorId, depth, actor };
+  }
+
+  private async execute(ctx: Ctx, script: ScriptInfo, invocation: Invocation): Promise<string | null> {
     let js = this.compiled.get(script.id);
     if (!js || js.updatedAt !== script.updatedAt) {
       js = { updatedAt: script.updatedAt, js: compile(script.source) };
       this.compiled.set(script.id, js);
     }
-    const result = await runScript(js.js, (op, args) => this.host(ctx, script, op, args ?? {}), invocation);
+    const code = js.js;
+    const result = await this.engine.holdScripts(ctx.campaignId, () => runScript(code, (op, args) => this.host(ctx, script, op, args ?? {}), invocation));
     if (result.error) {
       await this.log(script, 'error', result.error);
-      await this.engine.emit(ctx, 'script.error', { scriptId: script.id, name: script.name, error: result.error, trigger: invocation.name }, { audience: 'gm' });
+      await this.engine.emit(ctx, 'script.error', { scriptId: script.id, name: script.name, error: result.error, trigger: invocation.name },
+        { audience: script.runAs === 'player' && script.authorId ? [script.authorId] : 'gm' });
     }
     return result.error;
   }
@@ -168,6 +222,7 @@ export class ScriptRunner {
       case 'roll': return await e.roll(ctx, a.expr, a.opts ?? {});
       case 'chat.send': return void await e.chat(ctx, a.text, { gmOnly: a.gmOnly });
       case 'campaign.get': return await e.campaign(ctx.campaignId, false);
+      case 'me': return { role: ctx.role, userId: ctx.userId };
       case 'campaign.members': return await e.members(ctx.campaignId);
       case 'campaign.setActiveMap': return await e.updateCampaign(ctx, { activeMapId: a.id });
       case 'entities.list': return await e.listEntities(ctx, a.kind);
@@ -198,7 +253,7 @@ export class ScriptRunner {
       case 'tokens.create': return await e.createToken(ctx, a);
       case 'tokens.update': return await e.updateToken(ctx, a.id, a.patch ?? {});
       case 'tokens.remove': return void await e.deleteToken(ctx, a.id);
-      case 'combat.get': return await e.combat(ctx.campaignId);
+      case 'combat.get': return await e.viewCombat(ctx);
       case 'combat.start': return await e.startCombat(ctx, a);
       case 'combat.update': return await e.updateCombat(ctx, a);
       case 'combat.next': return await e.nextTurn(ctx);

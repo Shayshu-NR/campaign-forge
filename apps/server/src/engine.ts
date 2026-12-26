@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  cellDistance, cellKey, derive, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  applyEvent, cellDistance, cellKey, derive, EMPTY_COMBAT, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type GridMap, type Member, type Role, type RollResult, type Snapshot, type Token, type User,
 } from '@campaign-forge/core';
@@ -44,6 +44,10 @@ export function viewFor(e: StoredEvent, role: Role, userId: string | null): Game
 const templateFromRow = (r: any): Template => ({
   id: r.id, campaignId: r.campaign_id, kind: r.kind, name: r.name, fields: JSON.parse(r.fields), updatedAt: r.updated_at,
 });
+
+const UNDO_MAPPERS: Record<Exclude<UndoTable, 'campaigns'>, (row: any) => unknown> & { campaigns: null } = {
+  entities: (r) => entityFromRow(r), maps: (r) => mapFromRow(r), tokens: (r) => tokenFromRow(r), templates: (r) => templateFromRow(r), campaigns: null,
+};
 
 function templateFields(input: unknown): TemplateField[] {
   if (!Array.isArray(input) || input.length > 200) throw new HttpError(400, '"fields" must be a list of at most 200 fields');
@@ -117,6 +121,12 @@ function drawing(input: unknown, authorId: string | null): Drawing {
 
 const MAX_DATA_BYTES = 100_000;
 const MAX_CASCADE = 500;
+const HISTORY_KEEP = 100;
+const REPLAY_MAX_EVENTS = 5000;
+const CAMPAIGN_UNDO_COLUMNS = ['name', 'description', 'system', 'active_map_id', 'combat'] as const;
+type UndoTable = 'entities' | 'maps' | 'tokens' | 'templates' | 'campaigns';
+interface Change { table: UndoTable; id: string; before: Record<string, unknown> | null }
+interface Journal { changes: Change[]; label: string; actor: Actor | null; frozen: boolean }
 const ROLES = ['gm', 'player', 'spectator'] as const;
 
 const entityFromRow = (r: any): Entity => ({
@@ -177,6 +187,8 @@ export class Engine {
   /** Events waiting for scripts, per campaign. */
   private pending = new Map<string, { queue: StoredEvent[]; draining: boolean }>();
   private chains = new Map<string, Promise<void>>();
+  /** What the command now running in a campaign has changed so far, so it can be undone. */
+  private journals = new Map<string, Journal>();
 
   constructor(readonly db: Db) {}
 
@@ -213,9 +225,14 @@ export class Engine {
       seq: Number(row!.seq), campaignId: ctx.campaignId, type, payload: payload ?? {},
       publicPayload: v.publicPayload, audience: v.audience, actor: ctx.actor, depth: ctx.depth, ts,
     };
+    const journal = this.journals.get(ctx.campaignId);
+    if (journal && !journal.label) {
+      journal.label = type;
+      journal.actor = ctx.actor;
+    }
     for (const listener of this.listeners) listener(event);
-    // Script diagnostics never trigger scripts, so a failing script cannot feed itself.
-    if (!type.startsWith('script.')) {
+    // Script diagnostics never trigger scripts, so a failing script cannot feed itself. Nor does undoing.
+    if (!type.startsWith('script.') && !type.startsWith('history.')) {
       let pending = this.pending.get(ctx.campaignId);
       if (!pending) this.pending.set(ctx.campaignId, (pending = { queue: [], draining: false }));
       pending.queue.push(event);
@@ -241,18 +258,160 @@ export class Engine {
   }
 
   /**
+   * Runs a script outside the event queue (a chat command, the editor's Run button). Only one
+   * script can run at a time, so events it causes must wait until it has finished; otherwise the
+   * scripts they trigger would wait for it while it waits for them.
+   */
+  async holdScripts<T>(campaignId: string, fn: () => Promise<T>): Promise<T> {
+    let pending = this.pending.get(campaignId);
+    if (pending?.draining) return fn(); // already inside the queue: new events line up behind this script
+    if (!pending) this.pending.set(campaignId, (pending = { queue: [], draining: false }));
+    pending.draining = true;
+    try {
+      return await fn();
+    } finally {
+      pending.draining = false;
+      await this.drain(campaignId, pending);
+    }
+  }
+
+  /**
    * Runs one command at a time per campaign. Commands read, decide and write across several
    * awaits, so without this two requests could interleave and overwrite each other.
    */
   locked<T>(campaignId: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.chains.get(campaignId) ?? Promise.resolve();
-    const result = previous.then(fn, fn);
+    const journalled = async () => {
+      const journal: Journal = { changes: [], label: '', actor: null, frozen: false };
+      this.journals.set(campaignId, journal);
+      try {
+        return await fn();
+      } finally {
+        this.journals.delete(campaignId);
+        // Even a command that failed half way is recorded, so what it did change can be undone.
+        await this.commitJournal(campaignId, journal).catch(() => {});
+      }
+    };
+    const result = previous.then(journalled, journalled);
     const tail = result.then(() => {}, () => {});
     this.chains.set(campaignId, tail);
     void tail.then(() => {
       if (this.chains.get(campaignId) === tail) this.chains.delete(campaignId);
     });
     return result;
+  }
+
+  // ---- undo and redo --------------------------------------------------------------------
+  // Each command's writes are journalled as "this row looked like that before". Undo puts the
+  // rows back. Chat, dice, membership and scripts' own stored state are not part of the history.
+
+  /** Call before changing or deleting a row. The first call per row in a command captures it. */
+  private async record(campaignId: string, table: UndoTable, id: string) {
+    const journal = this.journals.get(campaignId);
+    if (!journal || journal.frozen || journal.changes.some((c) => c.table === table && c.id === id)) return;
+    journal.changes.push({ table, id, before: await this.rowFor(table, id) });
+  }
+
+  private async rowFor(table: UndoTable, id: string): Promise<Record<string, unknown> | null> {
+    const row = await this.db.get(`SELECT * FROM ${table} WHERE id = ?`, [id]);
+    if (!row) return null;
+    // Only the parts of a campaign that play changes; never its invite code.
+    return table === 'campaigns' ? Object.fromEntries(CAMPAIGN_UNDO_COLUMNS.map((c) => [c, row[c]])) : row;
+  }
+
+  private async commitJournal(campaignId: string, journal: Journal) {
+    if (!journal.changes.length || journal.frozen) return;
+    // A new action after an undo discards what could have been redone.
+    await this.db.run('DELETE FROM history WHERE campaign_id = ? AND undone = 1', [campaignId]);
+    await this.db.run('INSERT INTO history (campaign_id, label, actor, changes, ts) VALUES (?, ?, ?, ?, ?)',
+      [campaignId, journal.label || 'change', JSON.stringify(journal.actor), JSON.stringify(journal.changes), Date.now()]);
+    await this.db.run('DELETE FROM history WHERE campaign_id = ? AND id <= (SELECT MAX(id) FROM history WHERE campaign_id = ?) - ?',
+      [campaignId, campaignId, HISTORY_KEEP]);
+  }
+
+  async history(ctx: Ctx) {
+    this.gm(ctx);
+    const rows = await this.db.all('SELECT id, label, actor, undone, ts FROM history WHERE campaign_id = ? ORDER BY id DESC LIMIT 30', [ctx.campaignId]);
+    const entries = rows.map((r) => ({ id: Number(r.id), label: r.label as string, actor: JSON.parse(r.actor) as Actor | null, undone: !!r.undone, ts: Number(r.ts) }));
+    return { entries, undo: entries.find((e) => !e.undone) ?? null, redo: [...entries].reverse().find((e) => e.undone) ?? null };
+  }
+
+  private async restore(change: Change) {
+    const { table, id, before } = change;
+    if (!before) await this.db.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+    else if (table === 'campaigns')
+      await this.db.run(`UPDATE campaigns SET ${CAMPAIGN_UNDO_COLUMNS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...CAMPAIGN_UNDO_COLUMNS.map((c) => before[c]), id]);
+    else await this.upsert(table, before);
+  }
+
+  /** What the restored rows look like now, as the objects clients hold. Game masters only. */
+  private async describe(ctx: Ctx, changes: Change[]) {
+    const out: { kind: string; id: string; value: unknown }[] = [];
+    for (const { table, id } of changes) {
+      const row = await this.db.get(`SELECT * FROM ${table} WHERE id = ?`, [id]);
+      if (table === 'campaigns') out.push({ kind: 'campaign', id, value: { campaign: await this.campaign(id, true), combat: await this.combat(id) } });
+      else out.push({ kind: table, id, value: row ? UNDO_MAPPERS[table](row) : null });
+    }
+    return out;
+  }
+
+  private async travel(ctx: Ctx, direction: 'undo' | 'redo') {
+    this.gm(ctx);
+    const journal = this.journals.get(ctx.campaignId);
+    if (journal) journal.frozen = true; // undoing is not itself an action to undo
+    const row = direction === 'undo'
+      ? await this.db.get('SELECT * FROM history WHERE campaign_id = ? AND undone = 0 ORDER BY id DESC LIMIT 1', [ctx.campaignId])
+      : await this.db.get('SELECT * FROM history WHERE campaign_id = ? AND undone = 1 ORDER BY id LIMIT 1', [ctx.campaignId]);
+    if (!row) throw new HttpError(400, direction === 'undo' ? 'There is nothing to undo' : 'There is nothing to redo');
+    const changes: Change[] = JSON.parse(row.changes);
+    if (direction === 'undo') {
+      // Remember how things are now, so the action can be redone.
+      const redo: Change[] = [];
+      for (const c of changes) redo.push({ table: c.table, id: c.id, before: await this.rowFor(c.table, c.id) });
+      for (const c of [...changes].reverse()) await this.restore(c);
+      await this.db.run('UPDATE history SET undone = 1, redo = ? WHERE id = ?', [JSON.stringify(redo), row.id]);
+    } else {
+      for (const c of JSON.parse(row.redo) as Change[]) await this.restore(c);
+      await this.db.run('UPDATE history SET undone = 0, redo = NULL WHERE id = ?', [row.id]);
+    }
+    // Players are told to load a fresh view: what they may see of the restored rows is decided there.
+    await this.emit(ctx, direction === 'undo' ? 'history.undone' : 'history.redone',
+      { label: row.label, changes: await this.describe(ctx, changes) }, vis({ label: row.label, refetch: true }));
+    return this.history(ctx);
+  }
+
+  undo(ctx: Ctx) {
+    return this.travel(ctx, 'undo');
+  }
+  redo(ctx: Ctx) {
+    return this.travel(ctx, 'redo');
+  }
+
+  /**
+   * What a stretch of play looked like: the state just before event `from`, and the events from
+   * there to `to`. The state is rebuilt by folding the whole log from the start, the same way
+   * clients fold live events, so a replay shows exactly what the game master's screen showed.
+   */
+  async replay(ctx: Ctx, me: User, from: number, to: number) {
+    this.gm(ctx);
+    const lastSeq = Number((await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [ctx.campaignId]))!.s);
+    const end = to > 0 ? Math.min(to, lastSeq) : lastSeq;
+    let start: Snapshot = {
+      campaign: { ...await this.campaign(ctx.campaignId, false), activeMapId: null }, role: 'gm', me, members: await this.members(ctx.campaignId),
+      entities: [], templates: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
+    };
+    const events: GameEvent[] = [];
+    for (let after = 0; after < end;) {
+      const rows = await this.db.all('SELECT * FROM events WHERE campaign_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT 1000', [ctx.campaignId, after, end]);
+      if (!rows.length) break;
+      for (const e of rows.map(eventFromRow)) {
+        const view = viewFor(e, 'gm', ctx.userId)!;
+        if (e.seq < from) start = applyEvent(start, view);
+        else if (events.length < REPLAY_MAX_EVENTS) events.push(view);
+      }
+      after = Number(rows[rows.length - 1].seq);
+    }
+    return { start, events, lastSeq, truncated: events.length >= REPLAY_MAX_EVENTS };
   }
 
   async events(ctx: Ctx, after: number, limit: number): Promise<GameEvent[]> {
@@ -314,6 +473,7 @@ export class Engine {
     };
     if (next.activeMapId !== null) await this.map(ctx, next.activeMapId);
     const old = before.active_map_id ? await this.map(ctx, before.active_map_id) : null;
+    await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
     await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ? WHERE id = ?', [next.name, next.description, next.system, next.activeMapId, ctx.campaignId]);
     await this.emit(ctx, 'campaign.updated', { campaign: await this.campaign(ctx.campaignId, true) },
       vis({ campaign: await this.campaign(ctx.campaignId, false) }));
@@ -392,6 +552,7 @@ export class Engine {
 
   /** Insert or replace a row by id. Column order comes from the object, so adding a column is a one-line change. */
   private async upsert(table: string, row: Record<string, unknown>) {
+    if (table in UNDO_MAPPERS && typeof row.campaign_id === 'string') await this.record(row.campaign_id, table as UndoTable, String(row.id));
     const cols = Object.keys(row);
     await this.db.run(
       `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
@@ -472,8 +633,10 @@ export class Engine {
     this.writer(ctx);
     const e = await this.entityRaw(ctx, id);
     if (ctx.role !== 'gm' && e.ownerId !== ctx.userId) throw new HttpError(403, 'You can only delete sheets you own');
-    await this.db.run('DELETE FROM entities WHERE id = ?', [id]);
+    for (const t of await this.db.all<{ id: string }>('SELECT id FROM tokens WHERE entity_id = ?', [id])) await this.record(ctx.campaignId, 'tokens', t.id);
+    await this.record(ctx.campaignId, 'entities', id);
     await this.db.run('UPDATE tokens SET entity_id = NULL WHERE entity_id = ?', [id]);
+    await this.db.run('DELETE FROM entities WHERE id = ?', [id]);
     await this.emit(ctx, 'entity.deleted', { id }, e.visibility === 'party' ? vis({ id }) : vis(undefined));
   }
 
@@ -522,6 +685,7 @@ export class Engine {
   async deleteTemplate(ctx: Ctx, id: string) {
     this.gm(ctx);
     if (!await this.db.get('SELECT id FROM templates WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId])) throw new HttpError(404, 'Template not found');
+    await this.record(ctx.campaignId, 'templates', id);
     await this.db.run('DELETE FROM templates WHERE id = ?', [id]);
     await this.emit(ctx, 'template.deleted', { id });
   }
@@ -707,13 +871,19 @@ export class Engine {
   }
 
   async mapLineOfSight(ctx: Ctx, id: string, a: unknown, b: unknown): Promise<boolean> {
-    return lineOfSight(await this.mapRaw(ctx, id), cell(a), cell(b));
+    // Players (and their scripts) reason only about the walls they have uncovered.
+    return lineOfSight(ctx.role === 'gm' ? await this.mapRaw(ctx, id) : await this.map(ctx, id), cell(a), cell(b));
   }
 
   async deleteMap(ctx: Ctx, id: string) {
     this.gm(ctx);
     await this.map(ctx, id);
     const wasActive = await this.activeMapId(ctx.campaignId) === id;
+    // Deleting a map takes its tokens with it and orphans its child maps: remember all of them.
+    for (const t of await this.db.all<{ id: string }>('SELECT id FROM tokens WHERE map_id = ?', [id])) await this.record(ctx.campaignId, 'tokens', t.id);
+    for (const m of await this.db.all<{ id: string }>('SELECT id FROM maps WHERE parent_id = ?', [id])) await this.record(ctx.campaignId, 'maps', m.id);
+    await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
+    await this.record(ctx.campaignId, 'maps', id);
     if (wasActive) await this.db.run('UPDATE campaigns SET active_map_id = NULL WHERE id = ?', [ctx.campaignId]);
     await this.db.run('UPDATE maps SET parent_id = NULL WHERE parent_id = ?', [id]);
     await this.db.run('DELETE FROM maps WHERE id = ?', [id]);
@@ -817,6 +987,7 @@ export class Engine {
   async deleteToken(ctx: Ctx, id: string) {
     this.gm(ctx);
     const { visible, map } = await this.tokenRaw(ctx, id);
+    await this.record(ctx.campaignId, 'tokens', id);
     await this.db.run('DELETE FROM tokens WHERE id = ?', [id]);
     await this.emit(ctx, 'token.deleted', { id }, visible ? vis({ id }) : vis(undefined));
     const seen = await this.refreshVision(map);
@@ -835,6 +1006,7 @@ export class Engine {
   }
 
   private async saveCombat(ctx: Ctx, combat: Combat, type: string, extra: (c: Combat) => object = () => ({})) {
+    await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
     await this.db.run('UPDATE campaigns SET combat = ? WHERE id = ?', [JSON.stringify(combat), ctx.campaignId]);
     const pub = publicCombat(combat);
     await this.emit(ctx, type, { combat, ...extra(combat) }, vis({ combat: pub, ...extra(pub) }));
@@ -894,6 +1066,7 @@ export class Engine {
     const nextIndex = (index + 1) % before.combatants.length;
     const wrapped = nextIndex <= index;
     const combat: Combat = { ...before, currentId: before.combatants[nextIndex]!.id, round: before.round + (wrapped ? 1 : 0) };
+    await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
     await this.db.run('UPDATE campaigns SET combat = ? WHERE id = ?', [JSON.stringify(combat), ctx.campaignId]);
     if (wrapped) await this.emit(ctx, 'round.started', { combat, round: combat.round }, vis({ combat: publicCombat(combat), round: combat.round }));
     await this.emitTurn(ctx, combat);

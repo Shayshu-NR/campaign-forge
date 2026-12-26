@@ -24,6 +24,8 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
 
   if (domain === 'entity') {
     if (p.removed || event.type === 'entity.deleted') next.entities = without(next.entities, p.id);
+    // A deleted sheet leaves its tokens on the map, no longer linked.
+    if (event.type === 'entity.deleted') next.tokens = next.tokens.map((t) => (t.entityId === p.id ? { ...t, entityId: null } : t));
     else if (p.entity) next.entities = upsert(next.entities, p.entity as Entity);
   } else if (domain === 'template') {
     if (event.type === 'template.deleted') next.templates = without(next.templates, p.id);
@@ -45,6 +47,20 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
     if (p.combat) next.combat = p.combat as Combat;
   } else if (domain === 'campaign') {
     if (p.campaign) next.campaign = { ...next.campaign, ...p.campaign };
+  } else if (domain === 'history') {
+    // An undo or redo, as game masters receive it: each restored thing as it is now, or null if it is gone.
+    for (const c of (p.changes ?? []) as { kind: string; id: string; value: any }[]) {
+      if (c.kind === 'entities') next.entities = c.value ? upsert(next.entities, c.value) : without(next.entities, c.id);
+      else if (c.kind === 'maps') next.maps = c.value ? upsert(next.maps, c.value) : without(next.maps, c.id);
+      else if (c.kind === 'tokens') next.tokens = c.value ? upsert(next.tokens, c.value) : without(next.tokens, c.id);
+      else if (c.kind === 'templates') next.templates = c.value ? upsert(next.templates, c.value) : without(next.templates, c.id);
+      else if (c.kind === 'campaign' && c.value) {
+        next.campaign = { ...next.campaign, ...c.value.campaign };
+        next.combat = c.value.combat;
+      }
+    }
+    // Tokens of a map that is gone are gone too.
+    next.tokens = next.tokens.filter((t) => next.maps.some((m) => m.id === t.mapId));
   } else if (domain === 'member') {
     if (p.members) next.members = p.members;
   }
