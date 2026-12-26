@@ -159,6 +159,41 @@ const MIGRATIONS: string[] = [
     created_at BIGINT NOT NULL
   );
   `,
+  // 5: sheet templates and compendium packs
+  `
+  CREATE TABLE templates (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    fields TEXT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    UNIQUE (campaign_id, kind)
+  );
+  CREATE TABLE packs (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    version TEXT NOT NULL,
+    name TEXT NOT NULL,
+    system TEXT NOT NULL,
+    description TEXT NOT NULL,
+    license TEXT NOT NULL,
+    attribution TEXT NOT NULL,
+    templates TEXT NOT NULL,
+    entry_count INTEGER NOT NULL,
+    created_at BIGINT NOT NULL
+  );
+  CREATE TABLE pack_entries (
+    id TEXT PRIMARY KEY,
+    pack_id TEXT NOT NULL REFERENCES packs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE INDEX pack_entries_lookup ON pack_entries (pack_id, kind, name_key);
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

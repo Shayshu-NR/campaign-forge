@@ -1,4 +1,5 @@
 import type { ScriptInfo, ScriptLog } from '@campaign-forge/core';
+import type { Compendium } from './compendium.js';
 import type { Ctx, Engine, StoredEvent } from './engine.js';
 import { compile, runScript, type Invocation } from './sandbox.js';
 import { HttpError, newId, str } from './util.js';
@@ -23,6 +24,14 @@ const NOT_AT_LOAD = () => {
 export class ScriptRunner {
   /** Compiled JavaScript by script id, invalidated on save. */
   private compiled = new Map<string, { updatedAt: number; js: string }>();
+
+  /** Set by the app when a compendium is available. */
+  compendium: Compendium | null = null;
+
+  private needCompendium(): Compendium {
+    if (!this.compendium) throw new Error('No compendium is installed on this server');
+    return this.compendium;
+  }
 
   constructor(private engine: Engine) {
     engine.scriptHook = (e) => this.onEvent(e);
@@ -166,6 +175,10 @@ export class ScriptRunner {
       case 'entities.create': return await e.createEntity(ctx, a);
       case 'entities.update': return await e.updateEntity(ctx, a.id, a.patch ?? {});
       case 'entities.remove': return void await e.deleteEntity(ctx, a.id);
+      case 'compendium.search': return await this.needCompendium().search({ query: a.query, kind: a.kind, packId: a.pack, limit: a.limit });
+      case 'compendium.get': return await this.needCompendium().entry(a.id);
+      case 'compendium.add': return await this.needCompendium().addToCampaign(ctx, a.id, a.overrides ?? {});
+      case 'templates.list': return await e.listTemplates(ctx);
       case 'maps.list': return await e.listMaps(ctx);
       case 'maps.get': return await e.map(ctx, a.id);
       case 'maps.active': {

@@ -5,6 +5,7 @@ import fastifyWebsocket from '@fastify/websocket';
 import type { User } from '@campaign-forge/core';
 import { Assets, MAX_IMAGE_BYTES } from './assets.js';
 import { Auth } from './auth.js';
+import { Compendium, MAX_PACK_BYTES, requireAdmin } from './compendium.js';
 import { openDb, type Db } from './db.js';
 import { Engine, viewFor, type Ctx, type StoredEvent } from './engine.js';
 import { initSandbox } from './sandbox.js';
@@ -21,12 +22,15 @@ export interface AppOptions {
   trustProxy?: boolean;
   /** Where uploaded images are kept. */
   assetsDir: string;
+  /** A folder of compendium pack files to install at start-up. */
+  packsDir?: string;
 }
 
 export interface App {
   app: FastifyInstance;
   engine: Engine;
   scripts: ScriptRunner;
+  compendium: Compendium;
   db: Db;
 }
 
@@ -43,6 +47,12 @@ export async function buildApp(options: AppOptions): Promise<App> {
   const engine = new Engine(db);
   const scripts = new ScriptRunner(engine);
   const assets = new Assets(db, options.assetsDir);
+  const compendium = new Compendium(db, engine);
+  scripts.compendium = compendium;
+  if (options.packsDir) {
+    const installed = await compendium.installFolder(options.packsDir);
+    if (installed.length && options.logger) console.log(`Installed compendium packs: ${installed.join(', ')}`);
+  }
   // trustProxy makes req.ip the real client address behind a reverse proxy, which rate limiting depends on.
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024, trustProxy: options.trustProxy ?? false });
   await app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
@@ -119,6 +129,22 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.get('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.entity(ctx, p(req).id)));
   app.patch('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.updateEntity(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/entities/:id', done((ctx, req) => engine.deleteEntity(ctx, p(req).id)));
+
+  // ---- sheet templates --------------------------------------------------------------------
+  app.get('/api/campaigns/:cid/templates', inCampaign((ctx) => engine.listTemplates(ctx)));
+  app.post('/api/campaigns/:cid/templates', inCampaign((ctx, req) => engine.saveTemplate(ctx, body(req))));
+  app.put('/api/campaigns/:cid/templates/:id', inCampaign((ctx, req) => engine.saveTemplate(ctx, body(req), p(req).id)));
+  app.delete('/api/campaigns/:cid/templates/:id', done((ctx, req) => engine.deleteTemplate(ctx, p(req).id)));
+
+  // ---- compendium -------------------------------------------------------------------------
+  app.get('/api/packs', async (req) => (await user(req), compendium.packs()));
+  app.get('/api/packs/entries', async (req) => (await user(req), compendium.search({
+    packId: q(req).pack, kind: q(req).kind, query: q(req).q, limit: q(req).limit, offset: q(req).offset,
+  })));
+  app.get('/api/packs/entries/:id', async (req) => (await user(req), compendium.entry(p(req).id)));
+  app.post('/api/packs', { bodyLimit: MAX_PACK_BYTES }, async (req) => (requireAdmin(await user(req)), compendium.install(req.body)));
+  app.delete('/api/packs/:id', async (req) => (requireAdmin(await user(req)), await compendium.remove(p(req).id), OK));
+  app.post('/api/campaigns/:cid/compendium/:entryId', inCampaign((ctx, req) => compendium.addToCampaign(ctx, p(req).entryId, body(req))));
 
   // ---- maps and tokens --------------------------------------------------------------------
   app.get('/api/campaigns/:cid/maps', inCampaign((ctx) => engine.listMaps(ctx)));
@@ -223,5 +249,5 @@ export async function buildApp(options: AppOptions): Promise<App> {
   }
 
   // Not returned bare: a Fastify instance is thenable, and an async function would await it.
-  return { app, engine, scripts, db };
+  return { app, engine, scripts, db, compendium };
 }

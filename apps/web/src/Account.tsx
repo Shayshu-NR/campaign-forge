@@ -47,6 +47,7 @@ export function Account({ user, onSignOut }: { user: User; onSignOut: () => void
             <div className="row"><button className="primary" disabled={password.busy}>Change password</button></div>
           </form>
         </section>
+        {user.isAdmin && <Packs />}
         {user.isAdmin && (
           <section>
             <h2>Accounts on this server</h2>
@@ -95,5 +96,40 @@ export function ResetPassword({ token }: { token: string }) {
         )}
       </div>
     </main>
+  );
+}
+
+interface PackRow { id: string; name: string; version: string; entryCount: number; license: string }
+
+/** Server admins install rules packs here; everyone on the server can then browse them. */
+function Packs() {
+  const [packs, setPacks] = useState<PackRow[]>([]);
+  const { error, busy, run } = useAction();
+  const load = () => run(async () => setPacks(await api('GET', '/packs')));
+  useEffect(() => {
+    load();
+  }, []);
+  return (
+    <section>
+      <h2>Compendium packs</h2>
+      <p className="muted">Rules content for every campaign on this server. A pack is a JSON file in the "campaign-forge-pack/v1" format.</p>
+      <ul className="people">
+        {packs.map((p) => (
+          <li key={p.id}>
+            <span className="grow">{p.name} <span className="muted">version {p.version}, {p.entryCount} entries{p.license ? `, ${p.license}` : ''}</span></span>
+            <button className="danger" onClick={() => confirm(`Remove "${p.name}"? Sheets already copied into campaigns stay.`) && run(() => api('DELETE', `/packs/${p.id}`)).then(load)}>Remove</button>
+          </li>
+        ))}
+      </ul>
+      <label className="file-button">{busy ? 'Working…' : 'Install a pack file'}
+        <input type="file" accept="application/json,.json" disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) run(async () => api('POST', '/packs', JSON.parse(await file.text()))).then(load);
+          }} />
+      </label>
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
   );
 }

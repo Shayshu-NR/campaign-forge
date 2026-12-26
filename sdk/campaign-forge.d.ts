@@ -138,6 +138,20 @@ declare const entities: {
   remove(id: string): void;
 };
 
+interface CompendiumEntry { id: string; packId: string; kind: string; name: string; summary: string; data?: Record<string, Json> }
+
+/** Rules content installed on the server, such as the 5e SRD. Entries are copied into the campaign as sheets. */
+declare const compendium: {
+  /** Entries whose name contains the query, without their data. */
+  search(query: string, options?: { kind?: string; pack?: string; limit?: number }): CompendiumEntry[];
+  /** One entry with its data. */
+  get(id: string): CompendiumEntry;
+  /** The entry with exactly this name, with its data, or null. */
+  find(name: string, kind?: string): CompendiumEntry | null;
+  /** Copies the entry into the campaign as a sheet. */
+  add(id: string, overrides?: { name?: string; visibility?: 'gm' | 'party'; ownerId?: string | null; data?: Record<string, Json> }): Entity;
+};
+
 declare const maps: {
   list(): GridMap[];
   get(id: string): GridMap;

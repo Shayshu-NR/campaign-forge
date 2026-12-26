@@ -1,6 +1,7 @@
 import type { GameEvent, Snapshot } from '@campaign-forge/core';
 import { useCampaign } from './api';
 import { Board } from './Board';
+import { CompendiumTab } from './Compendium';
 import { Scripts } from './Scripts';
 import { Settings } from './Settings';
 import { Sheets } from './Sheets';
@@ -15,6 +16,7 @@ export interface PanelProps {
 const TABS = [
   { id: 'table', label: 'Table', gmOnly: false },
   { id: 'sheets', label: 'Sheets', gmOnly: false },
+  { id: 'compendium', label: 'Compendium', gmOnly: false },
   { id: 'scripts', label: 'Scripts', gmOnly: true },
   { id: 'settings', label: 'Settings', gmOnly: false },
 ];
@@ -54,6 +56,7 @@ export function Campaign({ id, tab, onSignOut }: { id: string; tab: string; onSi
         </div>
       )}
       {current === 'sheets' && <Sheets {...props} />}
+      {current === 'compendium' && <CompendiumTab {...props} />}
       {current === 'scripts' && <Scripts {...props} />}
       {current === 'settings' && <Settings {...props} />}
     </div>

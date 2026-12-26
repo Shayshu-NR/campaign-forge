@@ -1,3 +1,4 @@
+import type { Template } from './template.js';
 import type { Combat, Entity, GameEvent, GridMap, Snapshot, Token } from './types.js';
 
 const LOG_TYPES = new Set(['chat.message', 'dice.rolled']);
@@ -24,6 +25,9 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
   if (domain === 'entity') {
     if (p.removed || event.type === 'entity.deleted') next.entities = without(next.entities, p.id);
     else if (p.entity) next.entities = upsert(next.entities, p.entity as Entity);
+  } else if (domain === 'template') {
+    if (event.type === 'template.deleted') next.templates = without(next.templates, p.id);
+    else if (p.template) next.templates = upsert(next.templates, p.template as Template);
   } else if (domain === 'map') {
     if (p.removed || event.type === 'map.deleted') {
       next.maps = without(next.maps, p.id);

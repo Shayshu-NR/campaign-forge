@@ -47,6 +47,15 @@ const PRELUDE = `
       update: (id, patch) => call('entities.update', { id, patch }),
       remove: (id) => call('entities.remove', { id }),
     },
+    compendium: {
+      search: (query, options) => call('compendium.search', Object.assign({ query }, options || {})),
+      get: (id) => call('compendium.get', { id }),
+      find: (name, kind) => {
+        const hit = call('compendium.search', { query: name, kind, limit: 20 }).find((e) => e.name.toLowerCase() === String(name).toLowerCase());
+        return hit ? call('compendium.get', { id: hit.id }) : null;
+      },
+      add: (id, overrides) => call('compendium.add', { id, overrides }),
+    },
     maps: {
       list: () => call('maps.list'),
       get: (id) => call('maps.get', { id }),

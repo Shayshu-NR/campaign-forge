@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { Data, Entity, Json } from '@campaign-forge/core';
+import type { Data, Entity, Json, Template, TemplateField } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
+import { TemplateEditor } from './Templates';
 
 type Row = [key: string, value: string];
 const toRows = (d: Data | undefined): Row[] => Object.entries(d ?? {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
@@ -39,12 +40,66 @@ function Fields({ rows, onChange, readOnly }: { rows: Row[]; onChange: (r: Row[]
   );
 }
 
+type Values = Record<string, Json | undefined>;
+const group = <T extends { group?: string }>(fields: T[]) => {
+  const groups: [string, T[]][] = [];
+  for (const f of fields) {
+    const name = f.group ?? '';
+    const last = groups[groups.length - 1];
+    if (last && last[0] === name) last[1].push(f);
+    else groups.push([name, [f]]);
+  }
+  return groups;
+};
+
+/** The template's fields as proper inputs. Formula fields show the server's value; dice fields are roll buttons. */
+function TypedFields({ template, values, derived, onChange, onRoll, readOnly }: {
+  template: Template; values: Values; derived: Data; onChange: (v: Values) => void; onRoll?: (f: TemplateField) => void; readOnly: boolean;
+}) {
+  const set = (key: string, v: Json | undefined) => onChange({ ...values, [key]: v });
+  const input = (f: TemplateField) => {
+    const v = values[f.key];
+    if (f.type === 'formula') return <output title={`= ${f.formula}`}>{derived[f.key] === undefined ? '—' : String(derived[f.key])}</output>;
+    if (f.type === 'dice') return <button type="button" disabled={!onRoll} title={f.formula} onClick={() => onRoll?.(f)}>Roll {f.formula}</button>;
+    if (f.type === 'boolean') return <input type="checkbox" checked={v === true} disabled={readOnly} onChange={(e) => set(f.key, e.target.checked)} />;
+    if (f.type === 'number') return <input type="number" step="any" value={typeof v === 'number' ? v : ''} readOnly={readOnly} onChange={(e) => set(f.key, e.target.value === '' ? undefined : Number(e.target.value))} />;
+    if (f.type === 'select') return (
+      <select value={typeof v === 'string' ? v : ''} disabled={readOnly} onChange={(e) => set(f.key, e.target.value || undefined)}>
+        <option value="">Not set</option>
+        {[...new Set([...(f.options ?? []), ...(typeof v === 'string' && v ? [v] : [])])].map((o) => <option key={o}>{o}</option>)}
+      </select>
+    );
+    const textValue = v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v);
+    if (f.type === 'longtext') return <textarea rows={Math.min(14, Math.max(3, Math.ceil(textValue.length / 80)))} value={textValue} readOnly={readOnly} onChange={(e) => set(f.key, e.target.value || undefined)} />;
+    return <input value={textValue} readOnly={readOnly} onChange={(e) => set(f.key, e.target.value || undefined)} />;
+  };
+  return (
+    <>
+      {group(template.fields).map(([name, fields], i) => (
+        <fieldset className="typed" key={i}>
+          {name && <legend>{name}</legend>}
+          {fields.map((f) => (
+            f.type === 'dice'
+              ? <div key={f.key} className="typed-field type-dice"><span>{f.label}</span>{input(f)}</div>
+              : <label key={f.key} className={`typed-field type-${f.type}`}><span>{f.label}</span>{input(f)}</label>
+          ))}
+        </fieldset>
+      ))}
+    </>
+  );
+}
+
 function Sheet({ entity, snap, base, onGone }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void }) {
   const isGm = snap.role === 'gm';
   const canEdit = isGm || entity.ownerId === snap.me.id;
   const [name, setName] = useState(entity.name);
   const [kind, setKind] = useState(entity.kind);
-  const [data, setData] = useState(toRows(entity.data));
+  const template = snap.templates.find((t) => t.kind === entity.kind);
+  const typedKeys = new Set(template?.fields.map((f) => f.key));
+  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k]) => !typedKeys.has(k)));
+  const typed = (d: Data): Values => Object.fromEntries(Object.entries(d).filter(([k]) => typedKeys.has(k)));
+  const [values, setValues] = useState<Values>(typed(entity.data));
+  const [data, setData] = useState(toRows(extras(entity.data)));
   const [gmData, setGmData] = useState(toRows(entity.gmData));
   const [expr, setExpr] = useState('');
   const save = useAction();
@@ -54,13 +109,20 @@ function Sheet({ entity, snap, base, onGone }: { entity: Entity; snap: PanelProp
   useEffect(() => {
     setName(entity.name);
     setKind(entity.kind);
-    setData(toRows(entity.data));
+    setValues(typed(entity.data));
+    setData(toRows(extras(entity.data)));
     setGmData(toRows(entity.gmData));
-  }, [entity.updatedAt]);
+  }, [entity.updatedAt, template?.updatedAt]);
 
   const url = `${base}/entities/${entity.id}`;
   const submit = () => save.run(() => api('PATCH', url, {
-    name, kind, data: toPatch(data, entity.data), ...(isGm ? { gmData: toPatch(gmData, entity.gmData) } : {}),
+    name, kind,
+    data: {
+      ...toPatch(data, extras(entity.data)),
+      // Typed fields: a cleared field is removed; formulas are the server's to fill in.
+      ...Object.fromEntries((template?.fields ?? []).filter((f) => f.type !== 'formula' && f.type !== 'dice').map((f) => [f.key, values[f.key] ?? null])),
+    },
+    ...(isGm ? { gmData: toPatch(gmData, entity.gmData) } : {}),
   })).then((ok) => { setSaved(ok); if (ok) setTimeout(() => setSaved(false), 2000); });
 
   return (
@@ -85,8 +147,12 @@ function Sheet({ entity, snap, base, onGone }: { entity: Entity; snap: PanelProp
           </label>
         </div>
       )}
-      <h3>Fields</h3>
-      <p className="muted">Any fields your game needs. Number fields can be used in rolls as @name.</p>
+      {template && (
+        <TypedFields template={template} values={values} derived={entity.data} onChange={setValues} readOnly={!canEdit}
+          onRoll={snap.role === 'spectator' ? undefined : (f) => rollAction.run(() => api('POST', `${base}/roll`, { expr: f.formula, entityId: entity.id, label: `${entity.name}: ${f.label}` }))} />
+      )}
+      <h3>{template ? 'Other fields' : 'Fields'}</h3>
+      <p className="muted">{template ? `Anything the "${template.name}" template does not cover.` : 'Any fields your game needs.'} Number fields can be used in rolls as @name.</p>
       <Fields rows={data} onChange={setData} readOnly={!canEdit} />
       {isGm && (
         <>
@@ -117,6 +183,7 @@ function Sheet({ entity, snap, base, onGone }: { entity: Entity; snap: PanelProp
 
 export function Sheets({ snap, base }: PanelProps) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [editingTemplates, setEditingTemplates] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState('character');
   const { error, run } = useAction();
@@ -138,6 +205,11 @@ export function Sheets({ snap, base }: PanelProps) {
             {error && <p className="error" role="alert">{error}</p>}
           </form>
         )}
+        {snap.role === 'gm' && (
+          <button aria-pressed={editingTemplates} onClick={() => setEditingTemplates(!editingTemplates)}>
+            {editingTemplates ? 'Back to sheets' : `Sheet templates (${snap.templates.length})`}
+          </button>
+        )}
         {groups.length === 0 && <p className="muted">No sheets yet. Characters, monsters, items, places and quests all live here.</p>}
         {groups.map(([k, list]) => (
           <div key={k}>
@@ -145,7 +217,7 @@ export function Sheets({ snap, base }: PanelProps) {
             <ul className="pick">
               {list.map((e) => (
                 <li key={e.id}>
-                  <button aria-current={e.id === selected} onClick={() => setSelected(e.id)}>
+                  <button aria-current={e.id === selected && !editingTemplates} onClick={() => { setSelected(e.id); setEditingTemplates(false); }}>
                     {e.name}{e.visibility === 'gm' && <span className="tag">GM only</span>}
                   </button>
                 </li>
@@ -155,7 +227,7 @@ export function Sheets({ snap, base }: PanelProps) {
         ))}
       </aside>
       <main className="split-main">
-        {entity ? <Sheet key={entity.id} entity={entity} snap={snap} base={base} onGone={() => setSelected(null)} /> : <p className="muted">Pick a sheet to open it.</p>}
+        {editingTemplates ? <TemplateEditor snap={snap} base={base} kinds={kinds} /> : entity ? <Sheet key={entity.id} entity={entity} snap={snap} base={base} onGone={() => setSelected(null)} /> : <p className="muted">Pick a sheet to open it, or add one from the compendium.</p>}
       </main>
     </div>
   );

@@ -7,7 +7,7 @@ const base: Snapshot = {
   role: 'player',
   me: { id: 'u', username: 'u' },
   members: [],
-  entities: [],
+  entities: [], templates: [],
   maps: [],
   tokens: [],
   combat: EMPTY_COMBAT,

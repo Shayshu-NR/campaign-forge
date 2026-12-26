@@ -16,6 +16,8 @@ const { app } = await buildApp({
   allowRegistration: process.env.ALLOW_REGISTRATION !== 'false',
   webDir: resolve(process.env.WEB_DIR ?? resolve(here, '../../web/dist')),
   assetsDir: resolve(process.env.ASSETS_DIR ?? './data/assets'),
+  // The packs that ship with the server (the 5e SRD). Set PACKS_DIR to an empty folder to install none.
+  packsDir: resolve(process.env.PACKS_DIR ?? resolve(here, '../../../packs')),
   logger: true,
   trustProxy: process.env.TRUST_PROXY === 'true',
 });

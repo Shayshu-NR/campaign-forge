@@ -1,3 +1,4 @@
+import type { Template } from './template.js';
 /** Shared domain types. Everything here is game-system agnostic: sheets are free-form data. */
 
 export type Role = 'gm' | 'player' | 'spectator';
@@ -163,6 +164,7 @@ export interface Snapshot {
   me: User;
   members: Member[];
   entities: Entity[];
+  templates: Template[];
   maps: GridMap[];
   tokens: Token[];
   combat: Combat;

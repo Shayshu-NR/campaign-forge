@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
-  cellDistance, cellKey, DiceError, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
-  type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type GameEvent,
+  cellDistance, cellKey, derive, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type GridMap, type Member, type Role, type RollResult, type Snapshot, type Token, type User,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
@@ -39,6 +39,51 @@ export function viewFor(e: StoredEvent, role: Role, userId: string | null): Game
   if (Array.isArray(e.audience)) return userId && e.audience.includes(userId) ? { ...base, payload: e.payload } : null;
   if (e.publicPayload !== undefined && e.publicPayload !== null) return { ...base, payload: e.publicPayload };
   return e.audience === 'all' ? { ...base, payload: e.payload } : null;
+}
+
+const templateFromRow = (r: any): Template => ({
+  id: r.id, campaignId: r.campaign_id, kind: r.kind, name: r.name, fields: JSON.parse(r.fields), updatedAt: r.updated_at,
+});
+
+function templateFields(input: unknown): TemplateField[] {
+  if (!Array.isArray(input) || input.length > 200) throw new HttpError(400, '"fields" must be a list of at most 200 fields');
+  const fields: TemplateField[] = [];
+  const keys = new Set<string>();
+  for (const raw of input) {
+    const f = obj(raw, 'field');
+    const key = str(f.key, 'key', 40);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new HttpError(400, `Field key "${key}" must be letters, digits and underscores, so formulas can use it as @${key}`);
+    if (keys.has(key)) throw new HttpError(400, `Two fields share the key "${key}"`);
+    keys.add(key);
+    const type = oneOf(f.type, 'type', FIELD_TYPES);
+    const field: TemplateField = { key, label: str(f.label ?? key, 'label', 80), type };
+    if (f.group) field.group = str(f.group, 'group', 60);
+    if (type === 'select') {
+      if (!Array.isArray(f.options) || !f.options.length || f.options.length > 100) throw new HttpError(400, `Field "${key}" needs a list of options`);
+      field.options = f.options.map((o: unknown) => str(o, 'option', 80));
+    }
+    if (type === 'formula' || type === 'dice') field.formula = str(f.formula, `formula of "${key}"`, 300);
+    else if (f.default !== undefined && f.default !== null && f.default !== '') {
+      if (type === 'number' ? typeof f.default !== 'number' : type === 'boolean' ? typeof f.default !== 'boolean' : typeof f.default !== 'string')
+        throw new HttpError(400, `The default of "${key}" does not match its type`);
+      field.default = f.default;
+    }
+    fields.push(field);
+  }
+  // A formula may use number fields and the formulas above it; a dice field may use any of them.
+  const known = fields.filter((f) => f.type === 'number').map((f) => f.key);
+  for (const f of fields) {
+    if (f.type === 'formula') {
+      const problem = formulaError(f.formula!, known, false);
+      if (problem) throw new HttpError(400, `Formula of "${f.key}": ${problem}`);
+      known.push(f.key);
+    }
+  }
+  for (const f of fields) {
+    const problem = f.type === 'dice' ? formulaError(f.formula!, known, true) : null;
+    if (problem) throw new HttpError(400, `Roll of "${f.key}": ${problem}`);
+  }
+  return fields;
 }
 
 const MAX_DRAWINGS = 500;
@@ -317,7 +362,7 @@ export class Engine {
     const lastSeq = (await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [ctx.campaignId]) as { s: number }).s;
     return {
       campaign, role: ctx.role, me, members: await this.members(ctx.campaignId),
-      entities: await this.listEntities(ctx), maps, tokens,
+      entities: await this.listEntities(ctx), templates: await this.listTemplates(ctx), maps, tokens,
       combat: isGm ? combat : publicCombat(combat),
       log: logRows.reverse().map(eventFromRow).map((e) => viewFor(e, ctx.role, ctx.userId)).filter((e): e is GameEvent => !!e),
       lastSeq,
@@ -381,6 +426,8 @@ export class Engine {
       updatedAt: Date.now(),
     };
     if (entity.ownerId && !await this.roleOf(ctx.campaignId, entity.ownerId)) throw new HttpError(400, 'The owner must be a member of the campaign');
+    const template = await this.templateFor(ctx.campaignId, entity.kind);
+    if (template) entity.data = derive(template.fields, withDefaults(template.fields, entity.data));
     await this.saveEntity(entity);
     await this.emitEntity(ctx, 'entity.created', entity, false);
     return isGm ? entity : publicEntity(entity)!;
@@ -404,6 +451,8 @@ export class Engine {
       updatedAt: Date.now(),
     };
     if (next.ownerId && !await this.roleOf(ctx.campaignId, next.ownerId)) throw new HttpError(400, 'The owner must be a member of the campaign');
+    const template = await this.templateFor(ctx.campaignId, next.kind);
+    if (template) next.data = derive(template.fields, next.data);
     await this.saveEntity(next);
     await this.emitEntity(ctx, 'entity.updated', next, before.visibility === 'party');
     if (next.ownerId !== before.ownerId) await this.refreshVisionFor(ctx, id);
@@ -426,6 +475,55 @@ export class Engine {
     await this.db.run('DELETE FROM entities WHERE id = ?', [id]);
     await this.db.run('UPDATE tokens SET entity_id = NULL WHERE entity_id = ?', [id]);
     await this.emit(ctx, 'entity.deleted', { id }, e.visibility === 'party' ? vis({ id }) : vis(undefined));
+  }
+
+  // ---- sheet templates ------------------------------------------------------------------
+
+  async listTemplates(ctx: Ctx): Promise<Template[]> {
+    return (await this.db.all('SELECT * FROM templates WHERE campaign_id = ? ORDER BY kind', [ctx.campaignId])).map(templateFromRow);
+  }
+
+  private async templateFor(campaignId: string, kind: string): Promise<Template | null> {
+    const row = await this.db.get('SELECT * FROM templates WHERE campaign_id = ? AND kind = ?', [campaignId, kind]);
+    return row ? templateFromRow(row) : null;
+  }
+
+  /** Creates the template for a kind of sheet, or replaces it when `id` is given. */
+  async saveTemplate(ctx: Ctx, input: any, id?: string): Promise<Template> {
+    this.gm(ctx);
+    const before = id ? await this.db.get('SELECT * FROM templates WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]) : null;
+    if (id && !before) throw new HttpError(404, 'Template not found');
+    const kind = str(input.kind ?? before?.kind, 'kind', 40).toLowerCase();
+    const clash = await this.templateFor(ctx.campaignId, kind);
+    if (clash && clash.id !== id) throw new HttpError(409, `There is already a template for "${kind}" sheets`);
+    const template: Template = {
+      id: id ?? newId(), campaignId: ctx.campaignId, kind,
+      name: str(input.name ?? before?.name ?? kind, 'name', 80),
+      fields: templateFields(input.fields ?? (before ? JSON.parse(before.fields) : [])),
+      updatedAt: Date.now(),
+    };
+    await this.upsert('templates', {
+      id: template.id, campaign_id: template.campaignId, kind: template.kind, name: template.name,
+      fields: JSON.stringify(template.fields), updated_at: template.updatedAt,
+    });
+    await this.emit(ctx, 'template.saved', { template });
+    // Formulas may have changed: bring every sheet of this kind up to date.
+    const rows = await this.db.all('SELECT * FROM entities WHERE campaign_id = ? AND kind = ?', [ctx.campaignId, kind]);
+    for (const e of rows.map(entityFromRow)) {
+      const data = derive(template.fields, e.data);
+      if (JSON.stringify(data) === JSON.stringify(e.data)) continue;
+      const next = { ...e, data, updatedAt: Date.now() };
+      await this.saveEntity(next);
+      await this.emitEntity(ctx, 'entity.updated', next, e.visibility === 'party');
+    }
+    return template;
+  }
+
+  async deleteTemplate(ctx: Ctx, id: string) {
+    this.gm(ctx);
+    if (!await this.db.get('SELECT id FROM templates WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId])) throw new HttpError(404, 'Template not found');
+    await this.db.run('DELETE FROM templates WHERE id = ?', [id]);
+    await this.emit(ctx, 'template.deleted', { id });
   }
 
   // ---- maps -----------------------------------------------------------------------------
@@ -858,6 +956,7 @@ export class Engine {
     return {
       format: 'campaign-forge/v1',
       campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId },
+      templates: (await this.listTemplates(ctx)).map(({ kind, name, fields }) => ({ kind, name, fields })),
       entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
       maps: (await this.listMapsRaw(ctx.campaignId)).map(({ campaignId: _c, ...m }) => m),
       tokens: (await this.listTokens(ctx)).map(({ campaignId: _c, ...t }) => t),
@@ -872,6 +971,7 @@ export class Engine {
     const campaign = await this.createCampaign(user, obj(file.campaign, 'campaign'));
     const ctx = await this.ctxForUser(campaign.id, user);
     const ids = new Map<string, string>();
+    for (const t of file.templates ?? []) await this.saveTemplate(ctx, t);
     for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
     const maps: any[] = file.maps ?? [];
     for (const m of maps) {
