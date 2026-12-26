@@ -61,6 +61,45 @@ describe('accounts', () => {
   });
 });
 
+describe('account security', () => {
+  const login = (username: string, password: string) => app.inject({ method: 'POST', url: '/api/auth/login', payload: { username, password } });
+
+  it('locks out repeated wrong passwords', async () => {
+    await signUp('ada');
+    for (let i = 0; i < 5; i++) expect((await login('ada', 'nope')).statusCode).toBe(401);
+    const blocked = await login('ada', 'correct horse');
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.json().error).toMatch(/Try again in/);
+  });
+
+  it('changes a password and signs out other browsers', async () => {
+    const ada = await signUp('ada');
+    const other = (await login('ada', 'correct horse')).json().token;
+    expect((await ada.call('POST', '/api/auth/password', { current: 'wrong', next: 'new password 1' })).status).toBe(403);
+    expect((await ada.call('POST', '/api/auth/password', { current: 'correct horse', next: 'short' })).status).toBe(400);
+    expect((await ada.call('POST', '/api/auth/password', { current: 'correct horse', next: 'new password 1' })).status).toBe(200);
+    expect((await ada.call('GET', '/api/me')).status).toBe(200);
+    expect((await app.inject({ url: '/api/me', headers: { authorization: `Bearer ${other}` } })).statusCode).toBe(401);
+    expect((await login('ada', 'new password 1')).statusCode).toBe(200);
+  });
+
+  it('lets only admins issue one-time reset links', async () => {
+    const admin = await signUp('first');
+    const bob = await signUp('bob');
+    expect((await admin.call('GET', '/api/me')).body.user.isAdmin).toBe(true);
+    expect((await bob.call('GET', '/api/admin/users')).status).toBe(403);
+    expect((await bob.call('POST', `/api/admin/users/${admin.id}/reset`)).status).toBe(403);
+    expect((await admin.call('GET', '/api/admin/users')).body.map((u: any) => u.username)).toEqual(['first', 'bob']);
+    const { token } = (await admin.call('POST', `/api/admin/users/${bob.id}/reset`)).body;
+    const reset = (password: string, t = token) => app.inject({ method: 'POST', url: '/api/auth/reset', payload: { token: t, password } });
+    expect((await reset('brand new pass', 'cfr_wrong')).statusCode).toBe(400);
+    expect((await reset('brand new pass')).statusCode).toBe(200);
+    expect((await reset('another pass 2')).statusCode).toBe(400); // single use
+    expect((await login('bob', 'brand new pass')).statusCode).toBe(200);
+    expect((await bob.call('GET', '/api/me')).status).toBe(401); // old session is gone
+  });
+});
+
 describe('roles and secrets', () => {
   it('hides campaigns from non-members', async () => {
     const { base } = await table();

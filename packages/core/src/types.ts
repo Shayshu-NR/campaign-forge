@@ -7,6 +7,8 @@ export type Data = Record<string, Json>;
 export interface User {
   id: string;
   username: string;
+  /** Server admins can list accounts and issue password reset links. The first account is one. */
+  isAdmin?: boolean;
 }
 
 export interface Member {

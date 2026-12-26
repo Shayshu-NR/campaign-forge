@@ -17,6 +17,7 @@ export interface AppOptions {
   /** Directory of the built web client, served at "/" when it exists. */
   webDir?: string;
   logger?: boolean;
+  trustProxy?: boolean;
 }
 
 export interface App {
@@ -38,7 +39,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
   const auth = new Auth(db, options.allowRegistration ?? true);
   const engine = new Engine(db);
   const scripts = new ScriptRunner(engine);
-  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024 });
+  // trustProxy makes req.ip the real client address behind a reverse proxy, which rate limiting depends on.
+  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024, trustProxy: options.trustProxy ?? false });
   await app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
 
   app.setErrorHandler((err: any, _req, reply) => {
@@ -70,8 +72,14 @@ export async function buildApp(options: AppOptions): Promise<App> {
   const done = (fn: (ctx: Ctx, req: Req) => Promise<unknown>) => inCampaign(async (ctx, req) => (await fn(ctx, req), OK));
 
   // ---- accounts ---------------------------------------------------------------------------
-  app.post('/api/auth/register', (req) => auth.register(body(req).username, body(req).password));
-  app.post('/api/auth/login', (req) => auth.login(body(req).username, body(req).password));
+  app.post('/api/auth/register', (req) => auth.register(body(req).username, body(req).password, req.ip));
+  app.post('/api/auth/login', (req) => auth.login(body(req).username, body(req).password, req.ip));
+  app.post('/api/auth/password', async (req) =>
+    (await auth.changePassword(await user(req), bearer(req)!, body(req).current, body(req).next, req.ip), OK));
+  app.post('/api/auth/reset', async (req) => (await auth.resetPassword(body(req).token, body(req).password, req.ip), OK));
+  app.get('/api/admin/users', async (req) => auth.listUsers(await user(req)));
+  app.patch('/api/admin/users/:id', async (req) => (await auth.setAdmin(await user(req), p(req).id, !!body(req).isAdmin), OK));
+  app.post('/api/admin/users/:id/reset', async (req) => auth.createResetToken(await user(req), p(req).id));
   app.post('/api/auth/logout', async (req) => {
     const token = bearer(req);
     if (token) await auth.revoke(token);

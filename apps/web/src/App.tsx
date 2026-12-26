@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from '@campaign-forge/core';
 import { api, getToken, setToken } from './api';
+import { Account, ResetPassword } from './Account';
 import { Campaign } from './Campaign';
 
 function useHash() {
@@ -52,8 +53,10 @@ export function App() {
     location.hash = '';
   };
 
+  if (route === 'reset' && campaignId) return <ResetPassword token={campaignId} />;
   if (user === undefined) return null;
   if (!user) return <SignIn onUser={setUser} />;
+  if (route === 'account') return <Account user={user} onSignOut={signOut} />;
   if (route === 'c' && campaignId) return <Campaign key={campaignId} id={campaignId} tab={tab ?? 'table'} onSignOut={signOut} />;
   return <Home user={user} onSignOut={signOut} />;
 }
@@ -86,6 +89,7 @@ function SignIn({ onUser }: { onUser: (u: User) => void }) {
         <button className="link" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
           {mode === 'login' ? 'New here? Create an account' : 'Already have an account? Sign in'}
         </button>
+        {mode === 'login' && <p className="muted">Forgot your password? Ask whoever runs this server for a reset link.</p>}
       </div>
     </main>
   );
@@ -111,7 +115,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       <header className="topbar">
         <span className="wordmark small">Campaign Forge</span>
         <span className="spacer" />
-        <span className="muted">{user.username}</span>
+        <a href="#/account">{user.username}</a>
         <button onClick={onSignOut}>Sign out</button>
       </header>
       <main className="home-body">

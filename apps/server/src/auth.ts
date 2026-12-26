@@ -19,10 +19,48 @@ async function checkPassword(password: string, stored: string): Promise<boolean>
   return timingSafeEqual(await scryptAsync(password, Buffer.from(salt, 'hex'), expected.length), expected);
 }
 
+/**
+ * Counts failures per key in a sliding window, in memory. Enough to make password guessing
+ * impractical on a single server; it resets when the server restarts.
+ */
+export class RateLimiter {
+  private hits = new Map<string, number[]>();
+  constructor(private limit: number, private windowMs: number) {}
+
+  /** Throws when the key is over its limit. */
+  check(key: string) {
+    const now = Date.now();
+    const recent = (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs);
+    this.hits.set(key, recent);
+    if (recent.length >= this.limit) {
+      const minutes = Math.ceil((this.windowMs - (now - recent[0]!)) / 60_000);
+      throw new HttpError(429, `Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
+    }
+  }
+  record(key: string) {
+    const list = this.hits.get(key) ?? [];
+    list.push(Date.now());
+    this.hits.set(key, list);
+    if (this.hits.size > 10_000) for (const [k, v] of this.hits) if (Date.now() - v[v.length - 1]! > this.windowMs) this.hits.delete(k);
+  }
+  clear(key: string) {
+    this.hits.delete(key);
+  }
+}
+
+const RESET_LINK_HOURS = 24;
+const toUser = (r: { id: string; username: string; is_admin: number }): User => ({ id: r.id, username: r.username, isAdmin: !!r.is_admin });
+
 export class Auth {
+  /** 5 wrong passwords per account and address, or 30 per address, in 10 minutes. */
+  private byAccount = new RateLimiter(5, 10 * 60_000);
+  private byAddress = new RateLimiter(30, 10 * 60_000);
+  private signUps = new RateLimiter(10, 60 * 60_000);
+
   constructor(private db: Db, private allowRegistration: boolean) {}
 
-  async register(usernameIn: unknown, passwordIn: unknown): Promise<{ user: User; token: string }> {
+  async register(usernameIn: unknown, passwordIn: unknown, address = ''): Promise<{ user: User; token: string }> {
+    this.signUps.check(address);
     const count = (await this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM users'))!.n;
     // The first account can always be created, so a fresh install is never locked out.
     if (!this.allowRegistration && count > 0) throw new HttpError(403, 'Registration is turned off on this server');
@@ -31,18 +69,87 @@ export class Auth {
     const password = str(passwordIn, 'password', 200, 8);
     if (await this.db.get('SELECT 1 AS x FROM users WHERE username_key = ?', [username.toLowerCase()]))
       throw new HttpError(409, 'That username is taken');
-    const user = { id: newId(), username };
-    await this.db.run('INSERT INTO users (id, username, username_key, password_hash, created_at) VALUES (?, ?, ?, ?, ?)',
-      [user.id, username, username.toLowerCase(), await hashPassword(password), Date.now()]);
+    // Whoever sets the server up is its admin.
+    const user: User = { id: newId(), username, isAdmin: count === 0 };
+    await this.db.run('INSERT INTO users (id, username, username_key, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [user.id, username, username.toLowerCase(), await hashPassword(password), user.isAdmin ? 1 : 0, Date.now()]);
+    this.signUps.record(address);
     return { user, token: (await this.issue(user.id, 'session', '')).token };
   }
 
-  async login(username: unknown, password: unknown): Promise<{ user: User; token: string }> {
-    const row = await this.db.get<{ id: string; username: string; password_hash: string }>(
-      'SELECT id, username, password_hash FROM users WHERE username_key = ?', [String(username ?? '').toLowerCase()]);
-    if (!row || !(await checkPassword(String(password ?? ''), row.password_hash)))
+  async login(username: unknown, password: unknown, address = ''): Promise<{ user: User; token: string }> {
+    const name = String(username ?? '').toLowerCase();
+    const key = `${address}|${name}`;
+    this.byAddress.check(address);
+    this.byAccount.check(key);
+    const row = await this.db.get<{ id: string; username: string; is_admin: number; password_hash: string }>(
+      'SELECT id, username, is_admin, password_hash FROM users WHERE username_key = ?', [name]);
+    if (!row || !(await checkPassword(String(password ?? ''), row.password_hash))) {
+      this.byAddress.record(address);
+      this.byAccount.record(key);
       throw new HttpError(401, 'Wrong username or password');
-    return { user: { id: row.id, username: row.username }, token: (await this.issue(row.id, 'session', '')).token };
+    }
+    this.byAccount.clear(key);
+    return { user: toUser(row), token: (await this.issue(row.id, 'session', '')).token };
+  }
+
+  /** Changes the password and signs out every other browser. API keys keep working. */
+  async changePassword(user: User, currentToken: string, current: unknown, next: unknown, address = '') {
+    const key = `${address}|pw|${user.id}`;
+    this.byAccount.check(key);
+    const row = await this.db.get<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = ?', [user.id]);
+    if (!row || !(await checkPassword(String(current ?? ''), row.password_hash))) {
+      this.byAccount.record(key);
+      throw new HttpError(403, 'The current password is wrong');
+    }
+    await this.setPassword(user.id, next, currentToken);
+  }
+
+  private async setPassword(userId: string, next: unknown, keepToken?: string) {
+    await this.db.run('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(str(next, 'new password', 200, 8)), userId]);
+    await this.db.run(`DELETE FROM auth_tokens WHERE user_id = ? AND kind = 'session' AND token_hash <> ?`, [userId, keepToken ? sha(keepToken) : '']);
+  }
+
+  // ---- server admin ---------------------------------------------------------------------
+
+  private admin(user: User) {
+    if (!user.isAdmin) throw new HttpError(403, 'Only a server admin can do that');
+  }
+
+  async listUsers(user: User) {
+    this.admin(user);
+    const rows = await this.db.all<{ id: string; username: string; is_admin: number; created_at: number }>(
+      'SELECT id, username, is_admin, created_at FROM users ORDER BY created_at');
+    return rows.map((r) => ({ ...toUser(r), createdAt: r.created_at }));
+  }
+
+  async setAdmin(user: User, userId: string, isAdmin: boolean) {
+    this.admin(user);
+    if (userId === user.id && !isAdmin) throw new HttpError(400, 'You cannot remove your own admin rights');
+    await this.db.run('UPDATE users SET is_admin = ? WHERE id = ?', [isAdmin ? 1 : 0, userId]);
+  }
+
+  /** A one-time token an admin hands to someone who is locked out. There is no email on a self-hosted server. */
+  async createResetToken(user: User, userId: string): Promise<{ token: string; expiresAt: number }> {
+    this.admin(user);
+    if (!(await this.db.get('SELECT 1 AS x FROM users WHERE id = ?', [userId]))) throw new HttpError(404, 'Account not found');
+    const token = `cfr_${randomBytes(32).toString('base64url')}`;
+    const expiresAt = Date.now() + RESET_LINK_HOURS * 3_600_000;
+    await this.db.run('DELETE FROM password_resets WHERE user_id = ? OR expires_at < ?', [userId, Date.now()]);
+    await this.db.run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [sha(token), userId, expiresAt]);
+    return { token, expiresAt };
+  }
+
+  async resetPassword(token: unknown, next: unknown, address = '') {
+    this.byAddress.check(address);
+    const row = await this.db.get<{ user_id: string; expires_at: number }>(
+      'SELECT user_id, expires_at FROM password_resets WHERE token_hash = ?', [sha(String(token ?? ''))]);
+    if (!row || row.expires_at < Date.now()) {
+      this.byAddress.record(address);
+      throw new HttpError(400, 'This reset link is not valid any more. Ask a server admin for a new one.');
+    }
+    await this.setPassword(row.user_id, next);
+    await this.db.run('DELETE FROM password_resets WHERE user_id = ?', [row.user_id]);
   }
 
   /** The raw token is returned once and never stored; only its hash is kept. */
@@ -56,9 +163,9 @@ export class Auth {
 
   async userForToken(token: string | undefined): Promise<User | null> {
     if (!token) return null;
-    const row = await this.db.get<User>(
-      'SELECT u.id, u.username FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?', [sha(token)]);
-    return row ?? null;
+    const row = await this.db.get<{ id: string; username: string; is_admin: number }>(
+      'SELECT u.id, u.username, u.is_admin FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?', [sha(token)]);
+    return row ? toUser(row) : null;
   }
 
   async revoke(token: string) {

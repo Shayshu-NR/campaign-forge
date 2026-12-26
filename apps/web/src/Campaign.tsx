@@ -41,7 +41,7 @@ export function Campaign({ id, tab, onSignOut }: { id: string; tab: string; onSi
         <span className={`live ${live ? 'on' : ''}`} title={live ? 'Changes appear as they happen' : 'Trying to reconnect'}>
           {live ? 'Live' : 'Reconnecting'}
         </span>
-        <span className="muted">{snap.me.username}</span>
+        <a href="#/account">{snap.me.username}</a>
         <button onClick={onSignOut}>Sign out</button>
       </header>
       {current === 'table' && (

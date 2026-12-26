@@ -16,6 +16,7 @@ const { app } = await buildApp({
   allowRegistration: process.env.ALLOW_REGISTRATION !== 'false',
   webDir: resolve(process.env.WEB_DIR ?? resolve(here, '../../web/dist')),
   logger: true,
+  trustProxy: process.env.TRUST_PROXY === 'true',
 });
 
 await app.listen({ host: process.env.HOST ?? '0.0.0.0', port: Number(process.env.PORT ?? 3000) });
