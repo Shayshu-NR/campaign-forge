@@ -11,7 +11,8 @@ function useHash() {
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   }, []);
-  return hash.replace(/^#\/?/, '').split('/');
+  // Anything after a question mark belongs to the page, not the route.
+  return hash.replace(/^#\/?/, '').split('?')[0]!.split('/');
 }
 
 /** Runs an async action from a form or button and surfaces its error message. */
@@ -36,7 +37,7 @@ export function useAction() {
 
 export function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [route, campaignId, tab] = useHash();
+  const [route, campaignId, tab, sub] = useHash();
 
   useEffect(() => {
     if (!getToken()) return setUser(null);
@@ -57,7 +58,7 @@ export function App() {
   if (user === undefined) return null;
   if (!user) return <SignIn onUser={setUser} />;
   if (route === 'account') return <Account user={user} onSignOut={signOut} />;
-  if (route === 'c' && campaignId) return <Campaign key={campaignId} id={campaignId} tab={tab ?? 'table'} onSignOut={signOut} />;
+  if (route === 'c' && campaignId) return <Campaign key={campaignId} id={campaignId} tab={tab ?? 'table'} sub={sub} onSignOut={signOut} />;
   return <Home user={user} onSignOut={signOut} />;
 }
 

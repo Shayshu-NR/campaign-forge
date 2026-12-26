@@ -22,6 +22,8 @@ export function describeEvent(e: GameEvent): string {
     case 'turn.started': return `Round ${p.round}: ${p.combatant?.name ?? 'someone'} is up`;
     case 'combat.started': return `${who} started combat`;
     case 'combat.ended': return `${who} ended combat`;
+    case 'time.advanced': return `${who} moved the clock to ${p.date?.text}`;
+    case 'session.saved': return `${who} updated the session ${p.session?.title ?? ''}`;
     case 'history.undone': return `${who} undid a change`;
     case 'history.redone': return `${who} redid a change`;
     case 'session.started': return `Session started: ${p.session?.title ?? ''}`;

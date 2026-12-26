@@ -10,7 +10,8 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @campaign-forge/server --filter @campaign-forge/web dev",
-    "build": "pnpm --filter @campaign-forge/web build",
+    "build": "pnpm --filter @campaign-forge/web --filter @campaign-forge/cli build",
+    "cli": "node apps/cli/dist/campaign-forge.mjs",
     "start": "pnpm --filter @campaign-forge/server start",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck && tsc -p examples"

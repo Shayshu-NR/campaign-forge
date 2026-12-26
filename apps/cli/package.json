@@ -1,0 +1,20 @@
+{
+  "name": "@campaign-forge/cli",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Pull a Campaign Forge campaign into a folder of files, edit it, and push it back.",
+  "bin": { "campaign-forge": "dist/campaign-forge.mjs" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": { "@campaign-forge/core": "workspace:*" },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

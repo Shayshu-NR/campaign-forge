@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { calendarError, DEFAULT_CALENDAR, gameDate, gameMinutes, GREGORIAN_CALENDAR } from './calendar.js';
+import { calendarError, DEFAULT_CALENDAR, gameDate, gameMinutes, GREGORIAN_CALENDAR, PLAIN_CALENDAR } from './calendar.js';
 import { backlinks, parseNotes, resolveLink, wikiLinks } from './notes.js';
 import type { Entity } from './types.js';
 
 describe('calendar', () => {
   it('turns minutes into a date and back', () => {
-    expect(gameDate(DEFAULT_CALENDAR, 0)).toMatchObject({ year: 1, month: 1, day: 1, hour: 0, minute: 0, weekday: 'Day 1' });
+    expect(gameDate(DEFAULT_CALENDAR, 0)).toMatchObject({ year: 1, month: 1, day: 1, hour: 0, minute: 0, weekday: 'Monday' });
+    expect(gameDate(PLAIN_CALENDAR, gameMinutes(PLAIN_CALENDAR, { days: 45 })).text).toBe('16 Month 2, year 1, 00:00');
     const t = gameMinutes(GREGORIAN_CALENDAR, { years: 2, days: 31 + 28 + 13, hours: 9, minutes: 30 });
     expect(gameDate(GREGORIAN_CALENDAR, t)).toMatchObject({ year: 3, monthName: 'March', day: 14, hour: 9, minute: 30 });
     expect(gameDate(GREGORIAN_CALENDAR, t).text).toMatch(/14 March, year 3, 09:30$/);
@@ -13,7 +14,7 @@ describe('calendar', () => {
     const year = gameMinutes(GREGORIAN_CALENDAR, { years: 1 });
     expect(gameDate(GREGORIAN_CALENDAR, year - 1)).toMatchObject({ year: 1, monthName: 'December', day: 31, hour: 23, minute: 59 });
     expect(gameDate(GREGORIAN_CALENDAR, year)).toMatchObject({ year: 2, monthName: 'January', day: 1 });
-    expect(gameDate(DEFAULT_CALENDAR, gameMinutes(DEFAULT_CALENDAR, { days: 8 })).weekday).toBe('Day 2');
+    expect(gameDate(DEFAULT_CALENDAR, gameMinutes(DEFAULT_CALENDAR, { days: 8 })).weekday).toBe('Tuesday');
   });
 
   it('handles odd calendars and rejects broken ones', () => {

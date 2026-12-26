@@ -25,13 +25,7 @@ export interface GameDate {
   text: string;
 }
 
-export const DEFAULT_CALENDAR: Calendar = {
-  months: Array.from({ length: 12 }, (_, i) => ({ name: `Month ${i + 1}`, days: 30 })),
-  weekdays: ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6', 'Day 7'],
-  hoursPerDay: 24,
-  minutesPerHour: 60,
-};
-
+/** The real world's months and weekdays, without leap years. */
 export const GREGORIAN_CALENDAR: Calendar = {
   months: [['January', 31], ['February', 28], ['March', 31], ['April', 30], ['May', 31], ['June', 30], ['July', 31], ['August', 31],
     ['September', 30], ['October', 31], ['November', 30], ['December', 31]].map(([name, days]) => ({ name: name as string, days: days as number })),
@@ -39,6 +33,17 @@ export const GREGORIAN_CALENDAR: Calendar = {
   hoursPerDay: 24,
   minutesPerHour: 60,
 };
+
+/** Twelve numbered months of thirty days: a blank to rename. */
+export const PLAIN_CALENDAR: Calendar = {
+  months: Array.from({ length: 12 }, (_, i) => ({ name: `Month ${i + 1}`, days: 30 })),
+  weekdays: [],
+  hoursPerDay: 24,
+  minutesPerHour: 60,
+};
+
+/** What a campaign uses until its game master sets up its own: familiar names beat invented ones. */
+export const DEFAULT_CALENDAR = GREGORIAN_CALENDAR;
 
 export const minutesPerDay = (c: Calendar) => c.hoursPerDay * c.minutesPerHour;
 export const daysPerYear = (c: Calendar) => c.months.reduce((sum, m) => sum + m.days, 0);

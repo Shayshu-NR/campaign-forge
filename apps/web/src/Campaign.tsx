@@ -1,6 +1,8 @@
 import type { GameEvent, Snapshot } from '@campaign-forge/core';
 import { useCampaign } from './api';
 import { Board } from './Board';
+import { Clock } from './Clock';
+import { Sessions } from './Sessions';
 import { Replay } from './Replay';
 import { CompendiumTab } from './Compendium';
 import { Scripts } from './Scripts';
@@ -12,22 +14,25 @@ export interface PanelProps {
   snap: Snapshot;
   base: string;
   lastEvent: GameEvent | null;
+  /** The part of the address after the tab: which sheet or session is open. */
+  sub?: string;
 }
 
 const TABS = [
   { id: 'table', label: 'Table', roles: ['gm', 'player', 'spectator'] },
   { id: 'sheets', label: 'Sheets', roles: ['gm', 'player', 'spectator'] },
+  { id: 'sessions', label: 'Sessions', roles: ['gm', 'player', 'spectator'] },
   { id: 'compendium', label: 'Compendium', roles: ['gm', 'player', 'spectator'] },
   { id: 'scripts', label: 'Scripts', roles: ['gm', 'player'] },
   { id: 'replay', label: 'Replay', roles: ['gm'] },
   { id: 'settings', label: 'Settings', roles: ['gm', 'player', 'spectator'] },
 ];
 
-export function Campaign({ id, tab, onSignOut }: { id: string; tab: string; onSignOut: () => void }) {
+export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string; sub?: string; onSignOut: () => void }) {
   const { snap, error, live, lastEvent } = useCampaign(id);
   if (error) return <main className="signin"><div className="signin-sheet"><p className="error">{error}</p><a href="#/">Back to your campaigns</a></div></main>;
   if (!snap) return null;
-  const props: PanelProps = { snap, base: `/campaigns/${id}`, lastEvent };
+  const props: PanelProps = { snap, base: `/campaigns/${id}`, lastEvent, sub };
   const tabs = TABS.filter((t) => t.roles.includes(snap.role));
   const current = tabs.find((t) => t.id === tab)?.id ?? 'table';
 
@@ -42,6 +47,7 @@ export function Campaign({ id, tab, onSignOut }: { id: string; tab: string; onSi
           ))}
         </nav>
         <span className="spacer" />
+        <Clock {...props} />
         <span className={`live ${live ? 'on' : ''}`} title={live ? 'Changes appear as they happen' : 'Trying to reconnect'}>
           {live ? 'Live' : 'Reconnecting'}
         </span>
@@ -58,6 +64,7 @@ export function Campaign({ id, tab, onSignOut }: { id: string; tab: string; onSi
         </div>
       )}
       {current === 'sheets' && <Sheets {...props} />}
+      {current === 'sessions' && <Sessions {...props} />}
       {current === 'compendium' && <CompendiumTab {...props} />}
       {current === 'replay' && <Replay {...props} />}
       {current === 'scripts' && <Scripts {...props} />}

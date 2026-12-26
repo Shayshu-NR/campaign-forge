@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffDocs, GREGORIAN_CALENDAR, SYNC_FORMAT, type SyncDoc } from '@campaign-forge/core';
+import { diffDocs, GREGORIAN_CALENDAR, PLAIN_CALENDAR, SYNC_FORMAT, type SyncDoc } from '@campaign-forge/core';
 import { useServer } from './helpers.js';
 
 const { table } = useServer();
@@ -26,6 +26,8 @@ describe('game time', () => {
     const { gm, player, base } = await table();
     expect((await gm.call('GET', `${base}/time`)).body).toMatchObject({ year: 1, month: 1, day: 1, hour: 0 });
     expect((await gm.call('PATCH', base, { calendar: { ...GREGORIAN_CALENDAR, months: [] } })).status).toBe(400);
+    expect((await gm.call('PATCH', base, { calendar: PLAIN_CALENDAR })).body.calendar.months[2].name).toBe('Month 3');
+    expect((await gm.call('GET', `${base}/time`)).body.text).toBe('1 Month 1, year 1, 00:00');
     expect((await gm.call('PATCH', base, { calendar: GREGORIAN_CALENDAR })).body.calendar.months[2].name).toBe('March');
     expect((await player.call('POST', `${base}/time`, { hours: 8 })).status).toBe(403);
     expect((await gm.call('POST', `${base}/time`, { days: 31, hours: 8, minutes: 30 })).body).toMatchObject({ monthName: 'February', day: 1, hour: 8, minute: 30 });

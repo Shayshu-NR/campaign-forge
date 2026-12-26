@@ -4,6 +4,7 @@ import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
 import { TemplateEditor } from './Templates';
+import { Backlinks, Notes } from './Notes';
 
 type Row = [key: string, value: string];
 const toRows = (d: Data | undefined): Row[] => Object.entries(d ?? {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
@@ -89,7 +90,7 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly }: 
   );
 }
 
-function Sheet({ entity, snap, base, onGone }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void }) {
+function Sheet({ entity, snap, base, onGone, onMissing }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void; onMissing?: (name: string) => void }) {
   const isGm = snap.role === 'gm';
   const canEdit = isGm || entity.ownerId === snap.me.id;
   const [name, setName] = useState(entity.name);
@@ -126,7 +127,8 @@ function Sheet({ entity, snap, base, onGone }: { entity: Entity; snap: PanelProp
   })).then((ok) => { setSaved(ok); if (ok) setTimeout(() => setSaved(false), 2000); });
 
   return (
-    <form className="sheet stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <div className="sheet stack">
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="row">
         <label className="grow">Name<input value={name} onChange={(e) => setName(e.target.value)} readOnly={!canEdit} /></label>
         <label>Kind<input value={kind} onChange={(e) => setKind(e.target.value)} readOnly={!canEdit} list="kinds" /></label>
@@ -178,11 +180,19 @@ function Sheet({ entity, snap, base, onGone }: { entity: Entity; snap: PanelProp
         </div>
       )}
     </form>
+      <section className="stack">
+        <h3>Notes</h3>
+        <Notes body={entity.body} canEdit={canEdit} onSave={(body) => api('PATCH', url, { body })} entities={snap.entities} campaignId={snap.campaign.id} onMissing={onMissing}
+          empty={canEdit ? 'Nothing written yet. Notes can link to other sheets with [[their name]].' : 'No notes.'} />
+        <Backlinks entity={entity} entities={snap.entities} campaignId={snap.campaign.id} />
+      </section>
+    </div>
   );
 }
 
-export function Sheets({ snap, base }: PanelProps) {
-  const [selected, setSelected] = useState<string | null>(null);
+export function Sheets({ snap, base, sub }: PanelProps) {
+  const selected = sub ?? null;
+  const setSelected = (id: string | null) => (location.hash = `#/c/${snap.campaign.id}/sheets${id ? `/${id}` : ''}`);
   const [editingTemplates, setEditingTemplates] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState('character');
@@ -227,7 +237,8 @@ export function Sheets({ snap, base }: PanelProps) {
         ))}
       </aside>
       <main className="split-main">
-        {editingTemplates ? <TemplateEditor snap={snap} base={base} kinds={kinds} /> : entity ? <Sheet key={entity.id} entity={entity} snap={snap} base={base} onGone={() => setSelected(null)} /> : <p className="muted">Pick a sheet to open it, or add one from the compendium.</p>}
+        {editingTemplates ? <TemplateEditor snap={snap} base={base} kinds={kinds} /> : entity ? <Sheet key={entity.id} entity={entity} snap={snap} base={base} onGone={() => setSelected(null)}
+          onMissing={snap.role === 'spectator' ? undefined : (linked) => run(async () => setSelected((await api('POST', `${base}/entities`, { name: linked, kind: 'note' })).id))} /> : <p className="muted">Pick a sheet to open it, or add one from the compendium.</p>}
       </main>
     </div>
   );
