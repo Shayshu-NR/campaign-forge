@@ -235,6 +235,28 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX history_campaign ON history (campaign_id, id);
   `,
+  // 7: notes on sheets, the in-game calendar, sessions
+  `
+  ALTER TABLE entities ADD COLUMN body TEXT NOT NULL DEFAULT '';
+  ALTER TABLE campaigns ADD COLUMN calendar TEXT NOT NULL DEFAULT '';
+  ALTER TABLE campaigns ADD COLUMN game_time BIGINT NOT NULL DEFAULT 0;
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    scheduled_at BIGINT,
+    status TEXT NOT NULL DEFAULT 'planned',
+    recap TEXT NOT NULL DEFAULT '',
+    gm_notes TEXT NOT NULL DEFAULT '',
+    rsvps TEXT NOT NULL DEFAULT '{}',
+    started_at BIGINT,
+    ended_at BIGINT,
+    first_seq BIGINT,
+    last_seq BIGINT,
+    created_at BIGINT NOT NULL
+  );
+  CREATE INDEX sessions_campaign ON sessions (campaign_id, created_at);
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

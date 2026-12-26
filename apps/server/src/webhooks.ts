@@ -66,7 +66,10 @@ export class Webhooks {
   constructor(private db: Db, engine: Engine, private options: WebhookOptions = {}) {
     this.retryDelays = options.retryDelays ?? [2_000, 15_000];
     this.timeoutMs = options.timeoutMs ?? 8_000;
-    engine.listeners.add((e) => void this.onEvent(e).catch(() => {}));
+    // Events are matched to webhooks one at a time, so a slow database cannot reorder them.
+    engine.listeners.add((e) => {
+      this.intake = this.intake.then(() => this.onEvent(e)).catch(() => {});
+    });
   }
 
   private gm(ctx: Ctx) {
@@ -202,8 +205,14 @@ export class Webhooks {
   }
 
   /** Waits for deliveries in flight. Used by tests and at shutdown. */
+  private intake: Promise<void> = Promise.resolve();
+
   async idle() {
-    while (this.chains.size) await Promise.all([...this.chains.values()]);
+    for (let seen; seen !== this.intake || this.chains.size;) {
+      seen = this.intake;
+      await seen;
+      await Promise.all([...this.chains.values()]);
+    }
   }
 
   async close() {

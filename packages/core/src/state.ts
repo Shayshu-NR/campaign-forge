@@ -47,6 +47,11 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
     if (p.combat) next.combat = p.combat as Combat;
   } else if (domain === 'campaign') {
     if (p.campaign) next.campaign = { ...next.campaign, ...p.campaign };
+  } else if (domain === 'session') {
+    if (event.type === 'session.deleted') next.sessions = without(next.sessions, p.id);
+    else if (p.session) next.sessions = upsert(next.sessions, p.session);
+  } else if (domain === 'time') {
+    if (typeof p.time === 'number') next.campaign = { ...next.campaign, time: p.time };
   } else if (domain === 'history') {
     // An undo or redo, as game masters receive it: each restored thing as it is now, or null if it is gone.
     for (const c of (p.changes ?? []) as { kind: string; id: string; value: any }[]) {

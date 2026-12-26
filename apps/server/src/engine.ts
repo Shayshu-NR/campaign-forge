@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  applyEvent, cellDistance, cellKey, derive, EMPTY_COMBAT, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  applyEvent, calendarError, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
-  type GridMap, type Member, type Role, type RollResult, type Snapshot, type Token, type User,
+  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
 import { HttpError, int, newId, num, obj, oneOf, str } from './util.js';
@@ -119,11 +119,31 @@ function drawing(input: unknown, authorId: string | null): Drawing {
   };
 }
 
+const MAX_BODY = 50_000;
+
+function calendar(input: unknown): Calendar {
+  const problem = calendarError(input);
+  if (problem) throw new HttpError(400, problem);
+  const c = input as Calendar;
+  return {
+    months: c.months.map((m) => ({ name: m.name.trim(), days: m.days })), weekdays: c.weekdays.map((w) => w.trim()),
+    hoursPerDay: c.hoursPerDay, minutesPerHour: c.minutesPerHour,
+  };
+}
+
+const sessionFromRow = (r: any): Session => ({
+  id: r.id, campaignId: r.campaign_id, title: r.title, scheduledAt: r.scheduled_at === null ? null : Number(r.scheduled_at), status: r.status,
+  recap: r.recap, gmNotes: r.gm_notes, rsvps: JSON.parse(r.rsvps),
+  startedAt: r.started_at === null ? null : Number(r.started_at), endedAt: r.ended_at === null ? null : Number(r.ended_at),
+  firstSeq: r.first_seq === null ? null : Number(r.first_seq), lastSeq: r.last_seq === null ? null : Number(r.last_seq),
+});
+const publicSession = ({ gmNotes: _prep, ...rest }: Session): Session => rest;
+
 const MAX_DATA_BYTES = 100_000;
 const MAX_CASCADE = 500;
 const HISTORY_KEEP = 100;
 const REPLAY_MAX_EVENTS = 5000;
-const CAMPAIGN_UNDO_COLUMNS = ['name', 'description', 'system', 'active_map_id', 'combat'] as const;
+const CAMPAIGN_UNDO_COLUMNS = ['name', 'description', 'system', 'active_map_id', 'combat', 'calendar', 'game_time'] as const;
 type UndoTable = 'entities' | 'maps' | 'tokens' | 'templates' | 'campaigns';
 interface Change { table: UndoTable; id: string; before: Record<string, unknown> | null }
 interface Journal { changes: Change[]; label: string; actor: Actor | null; frozen: boolean }
@@ -131,7 +151,7 @@ const ROLES = ['gm', 'player', 'spectator'] as const;
 
 const entityFromRow = (r: any): Entity => ({
   id: r.id, campaignId: r.campaign_id, kind: r.kind, name: r.name, ownerId: r.owner_id, visibility: r.visibility,
-  data: JSON.parse(r.data), gmData: JSON.parse(r.gm_data), updatedAt: r.updated_at,
+  data: JSON.parse(r.data), body: r.body ?? '', gmData: JSON.parse(r.gm_data), updatedAt: r.updated_at,
 });
 const mapFromRow = (r: any): GridMap => ({
   id: r.id, campaignId: r.campaign_id, parentId: r.parent_id, name: r.name, cols: r.cols, rows: r.rows,
@@ -397,8 +417,8 @@ export class Engine {
     const lastSeq = Number((await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [ctx.campaignId]))!.s);
     const end = to > 0 ? Math.min(to, lastSeq) : lastSeq;
     let start: Snapshot = {
-      campaign: { ...await this.campaign(ctx.campaignId, false), activeMapId: null }, role: 'gm', me, members: await this.members(ctx.campaignId),
-      entities: [], templates: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
+      campaign: { ...await this.campaign(ctx.campaignId, false), activeMapId: null, time: 0 }, role: 'gm', me, members: await this.members(ctx.campaignId),
+      entities: [], templates: [], sessions: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
     };
     const events: GameEvent[] = [];
     for (let after = 0; after < end;) {
@@ -431,6 +451,7 @@ export class Engine {
     const r = await this.campaignRow(id);
     return {
       id: r.id, name: r.name, description: r.description, system: r.system, activeMapId: r.active_map_id,
+      calendar: r.calendar ? JSON.parse(r.calendar) : DEFAULT_CALENDAR, time: Number(r.game_time),
       ...(forGm ? { inviteCode: r.invite_code } : {}),
     };
   }
@@ -470,11 +491,13 @@ export class Engine {
       description: patch.description === undefined ? before.description : str(patch.description, 'description', 2000, 0),
       system: patch.system === undefined ? before.system : str(patch.system, 'system', 100, 0),
       activeMapId: patch.activeMapId === undefined ? before.active_map_id : patch.activeMapId,
+      calendar: patch.calendar === undefined ? before.calendar : JSON.stringify(calendar(patch.calendar)),
     };
     if (next.activeMapId !== null) await this.map(ctx, next.activeMapId);
     const old = before.active_map_id ? await this.map(ctx, before.active_map_id) : null;
     await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
-    await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ? WHERE id = ?', [next.name, next.description, next.system, next.activeMapId, ctx.campaignId]);
+    await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ?, calendar = ? WHERE id = ?',
+      [next.name, next.description, next.system, next.activeMapId, next.calendar, ctx.campaignId]);
     await this.emit(ctx, 'campaign.updated', { campaign: await this.campaign(ctx.campaignId, true) },
       vis({ campaign: await this.campaign(ctx.campaignId, false) }));
     if (next.activeMapId !== before.active_map_id) {
@@ -522,7 +545,7 @@ export class Engine {
     const lastSeq = (await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [ctx.campaignId]) as { s: number }).s;
     return {
       campaign, role: ctx.role, me, members: await this.members(ctx.campaignId),
-      entities: await this.listEntities(ctx), templates: await this.listTemplates(ctx), maps, tokens,
+      entities: await this.listEntities(ctx), templates: await this.listTemplates(ctx), sessions: await this.listSessions(ctx), maps, tokens,
       combat: isGm ? combat : publicCombat(combat),
       log: logRows.reverse().map(eventFromRow).map((e) => viewFor(e, ctx.role, ctx.userId)).filter((e): e is GameEvent => !!e),
       lastSeq,
@@ -564,7 +587,7 @@ export class Engine {
   private saveEntity(e: Entity) {
     return this.upsert('entities', {
       id: e.id, campaign_id: e.campaignId, kind: e.kind, name: e.name, owner_id: e.ownerId, visibility: e.visibility,
-      data: JSON.stringify(e.data), gm_data: JSON.stringify(e.gmData ?? {}), updated_at: e.updatedAt,
+      data: JSON.stringify(e.data), body: e.body, gm_data: JSON.stringify(e.gmData ?? {}), updated_at: e.updatedAt,
     });
   }
 
@@ -583,6 +606,7 @@ export class Engine {
       ownerId: isGm ? (input.ownerId ?? null) : ctx.userId,
       visibility: isGm ? oneOf(input.visibility ?? 'gm', 'visibility', ['gm', 'party'] as const) : 'party',
       data: mergeData({}, input.data ?? {}, 'data'),
+      body: str(input.body ?? '', 'body', MAX_BODY, 0),
       gmData: isGm ? mergeData({}, input.gmData ?? {}, 'gmData') : {},
       updatedAt: Date.now(),
     };
@@ -606,6 +630,7 @@ export class Engine {
       name: patch.name === undefined ? before.name : str(patch.name, 'name', 120),
       kind: patch.kind === undefined ? before.kind : str(patch.kind, 'kind', 40).toLowerCase(),
       data: patch.data === undefined ? before.data : mergeData(before.data, patch.data, 'data'),
+      body: patch.body === undefined ? before.body : str(patch.body, 'body', MAX_BODY, 0),
       gmData: patch.gmData === undefined ? before.gmData : mergeData(before.gmData ?? {}, patch.gmData, 'gmData'),
       visibility: patch.visibility === undefined ? before.visibility : oneOf(patch.visibility, 'visibility', ['gm', 'party'] as const),
       ownerId: patch.ownerId === undefined ? before.ownerId : patch.ownerId,
@@ -1080,6 +1105,125 @@ export class Engine {
     return combat;
   }
 
+  // ---- game time ------------------------------------------------------------------------
+
+  async now(campaignId: string) {
+    const c = await this.campaign(campaignId, false);
+    return gameDate(c.calendar, c.time);
+  }
+
+  /** Moves the clock: forward or back by an amount ({ days, hours, minutes, years }), or to an exact `time`. */
+  async setTime(ctx: Ctx, input: any) {
+    this.gm(ctx);
+    const c = await this.campaign(ctx.campaignId, false);
+    const amount = obj(input, 'time');
+    for (const k of ['time', 'years', 'days', 'hours', 'minutes']) if (amount[k] !== undefined) num(amount[k], k);
+    const time = amount.time !== undefined ? Math.round(amount.time) : c.time + gameMinutes(c.calendar, amount);
+    if (!Number.isSafeInteger(time) || time < 0) throw new HttpError(400, 'Game time cannot go before the start of year 1');
+    await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
+    await this.db.run('UPDATE campaigns SET game_time = ? WHERE id = ?', [time, ctx.campaignId]);
+    const date = gameDate(c.calendar, time);
+    await this.emit(ctx, 'time.advanced', { time, by: time - c.time, date });
+    return date;
+  }
+
+  // ---- sessions -------------------------------------------------------------------------
+
+  async listSessions(ctx: Ctx): Promise<Session[]> {
+    const all = (await this.db.all('SELECT * FROM sessions WHERE campaign_id = ? ORDER BY created_at', [ctx.campaignId])).map(sessionFromRow);
+    return ctx.role === 'gm' ? all : all.map(publicSession);
+  }
+
+  private async sessionRaw(ctx: Ctx, id: string): Promise<Session> {
+    const row = await this.db.get('SELECT * FROM sessions WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
+    if (!row) throw new HttpError(404, 'Session not found');
+    return sessionFromRow(row);
+  }
+
+  private async saveSession(ctx: Ctx, s: Session, type = 'session.saved', createdAt = Date.now()): Promise<Session> {
+    const row = {
+      id: s.id, campaign_id: s.campaignId, title: s.title, scheduled_at: s.scheduledAt, status: s.status, recap: s.recap, gm_notes: s.gmNotes ?? '',
+      rsvps: JSON.stringify(s.rsvps), started_at: s.startedAt, ended_at: s.endedAt, first_seq: s.firstSeq, last_seq: s.lastSeq,
+    };
+    const cols = Object.keys(row);
+    await this.db.run(
+      `INSERT INTO sessions (${cols.join(', ')}, created_at) VALUES (${cols.map(() => '?').join(', ')}, ?)
+       ON CONFLICT(id) DO UPDATE SET ${cols.filter((c) => c !== 'id').map((c) => `${c} = excluded.${c}`).join(', ')}`,
+      [...Object.values(row), createdAt]);
+    await this.emit(ctx, type, { session: s }, vis({ session: publicSession(s) }));
+    return ctx.role === 'gm' ? s : publicSession(s);
+  }
+
+  async currentSeq(campaignId: string): Promise<number> {
+    return Number((await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [campaignId]))!.s);
+  }
+
+  private when(value: unknown): number | null {
+    if (value === null || value === undefined || value === '') return null;
+    const t = typeof value === 'number' ? value : Date.parse(String(value));
+    if (!Number.isFinite(t)) throw new HttpError(400, '"scheduledAt" must be a date and time');
+    return t;
+  }
+
+  async createSession(ctx: Ctx, input: any): Promise<Session> {
+    this.gm(ctx);
+    return this.saveSession(ctx, {
+      id: newId(), campaignId: ctx.campaignId, title: str(input.title, 'title', 120), scheduledAt: this.when(input.scheduledAt), status: 'planned',
+      recap: str(input.recap ?? '', 'recap', MAX_BODY, 0), gmNotes: str(input.gmNotes ?? '', 'gmNotes', MAX_BODY, 0), rsvps: {},
+      startedAt: null, endedAt: null, firstSeq: null, lastSeq: null,
+    });
+  }
+
+  async updateSession(ctx: Ctx, id: string, patch: any): Promise<Session> {
+    this.gm(ctx);
+    const before = await this.sessionRaw(ctx, id);
+    return this.saveSession(ctx, {
+      ...before,
+      title: patch.title === undefined ? before.title : str(patch.title, 'title', 120),
+      scheduledAt: patch.scheduledAt === undefined ? before.scheduledAt : this.when(patch.scheduledAt),
+      recap: patch.recap === undefined ? before.recap : str(patch.recap, 'recap', MAX_BODY, 0),
+      gmNotes: patch.gmNotes === undefined ? before.gmNotes : str(patch.gmNotes, 'gmNotes', MAX_BODY, 0),
+    });
+  }
+
+  /** Anyone in the campaign says whether they are coming. An empty answer withdraws it. */
+  async rsvp(ctx: Ctx, id: string, answer: unknown): Promise<Session> {
+    if (!ctx.userId) throw new HttpError(400, 'Only people can answer an invitation');
+    const before = await this.sessionRaw(ctx, id);
+    const rsvps = { ...before.rsvps };
+    if (answer === null || answer === '') delete rsvps[ctx.userId];
+    else rsvps[ctx.userId] = oneOf(answer, 'answer', ['yes', 'no', 'maybe'] as const);
+    return this.saveSession(ctx, { ...before, rsvps });
+  }
+
+  /** Starts play. The events from here until the session ends are what its replay shows. */
+  async startSession(ctx: Ctx, id: string): Promise<Session> {
+    this.gm(ctx);
+    const before = await this.sessionRaw(ctx, id);
+    const running = await this.db.get<{ title: string }>("SELECT title FROM sessions WHERE campaign_id = ? AND status = 'running' AND id <> ?", [ctx.campaignId, id]);
+    if (running) throw new HttpError(409, `"${running.title}" is still running. End it first.`);
+    if (before.status === 'running') return before;
+    return this.saveSession(ctx, { ...before, status: 'running', startedAt: Date.now(), endedAt: null, firstSeq: await this.currentSeq(ctx.campaignId) + 1, lastSeq: null }, 'session.started');
+  }
+
+  async endSession(ctx: Ctx, id: string, input: any = {}): Promise<Session> {
+    this.gm(ctx);
+    const before = await this.sessionRaw(ctx, id);
+    if (before.status !== 'running') throw new HttpError(400, 'This session is not running');
+    // The "ended" event itself is the last event of the session.
+    return this.saveSession(ctx, {
+      ...before, status: 'done', endedAt: Date.now(), lastSeq: await this.currentSeq(ctx.campaignId) + 1,
+      recap: input.recap === undefined ? before.recap : str(input.recap, 'recap', MAX_BODY, 0),
+    }, 'session.ended');
+  }
+
+  async deleteSession(ctx: Ctx, id: string) {
+    this.gm(ctx);
+    await this.sessionRaw(ctx, id);
+    await this.db.run('DELETE FROM sessions WHERE id = ?', [id]);
+    await this.emit(ctx, 'session.deleted', { id });
+  }
+
   // ---- dice and chat --------------------------------------------------------------------
 
   async roll(ctx: Ctx, exprIn: unknown, opts: any = {}): Promise<RollResult> {
@@ -1128,7 +1272,8 @@ export class Engine {
     const c = await this.campaign(ctx.campaignId, false);
     return {
       format: 'campaign-forge/v1',
-      campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId },
+      campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId, calendar: c.calendar, time: c.time },
+      sessions: (await this.listSessions(ctx)).map(({ title, scheduledAt, recap, gmNotes, status }) => ({ title, scheduledAt, recap, gmNotes, status })),
       templates: (await this.listTemplates(ctx)).map(({ kind, name, fields }) => ({ kind, name, fields })),
       entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
       maps: (await this.listMapsRaw(ctx.campaignId)).map(({ campaignId: _c, ...m }) => m),
@@ -1144,6 +1289,13 @@ export class Engine {
     if (obj(file, 'file').format !== 'campaign-forge/v1') throw new HttpError(400, 'This is not a Campaign Forge export (format "campaign-forge/v1")');
     const campaign = await this.createCampaign(user, obj(file.campaign, 'campaign'));
     const ctx = await this.ctxForUser(campaign.id, user);
+    if (file.campaign.calendar) await this.updateCampaign(ctx, { calendar: file.campaign.calendar });
+    if (file.campaign.time) await this.setTime(ctx, { time: file.campaign.time });
+    for (const s of file.sessions ?? []) {
+      const created = await this.createSession(ctx, s);
+      // Play does not travel with an export, so a session that was played arrives as a finished one with its recap.
+      if (s.status !== 'planned') await this.db.run("UPDATE sessions SET status = 'done' WHERE id = ?", [created.id]);
+    }
     for (const t of file.templates ?? []) await this.saveTemplate(ctx, t);
     for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
     const maps: any[] = file.maps ?? [];

@@ -81,6 +81,15 @@ const PRELUDE = `
       move: (id, x, y) => call('tokens.update', { id, patch: { x, y } }),
       remove: (id) => call('tokens.remove', { id }),
     },
+    calendar: {
+      now: () => call('calendar.now'),
+      advance: (amount) => call('calendar.advance', { amount }),
+      set: (time) => call('calendar.set', { time }),
+    },
+    sessions: {
+      list: () => call('sessions.list'),
+      current: () => call('sessions.list').find((s) => s.status === 'running') || null,
+    },
     combat: {
       get: () => call('combat.get'),
       start: (combatants) => call('combat.start', { combatants }),

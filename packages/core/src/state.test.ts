@@ -1,13 +1,14 @@
+import { DEFAULT_CALENDAR } from './calendar.js';
 import { describe, expect, it } from 'vitest';
 import { applyEvent } from './state.js';
 import { EMPTY_COMBAT, tokenVisibleToPlayers, type GameEvent, type GridMap, type Snapshot, type Token } from './types.js';
 
 const base: Snapshot = {
-  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null },
+  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, time: 0 },
   role: 'player',
   me: { id: 'u', username: 'u' },
   members: [],
-  entities: [], templates: [],
+  entities: [], templates: [], sessions: [],
   maps: [],
   tokens: [],
   combat: EMPTY_COMBAT,

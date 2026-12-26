@@ -1,3 +1,4 @@
+import type { Calendar } from './calendar.js';
 import type { Template } from './template.js';
 /** Shared domain types. Everything here is game-system agnostic: sheets are free-form data. */
 
@@ -25,6 +26,9 @@ export interface Campaign {
   /** Free text, e.g. "D&D 5e", "Pathfinder 2e", "Blades in the Dark". Never interpreted by the server. */
   system: string;
   activeMapId: string | null;
+  calendar: Calendar;
+  /** Game time, in minutes since the start of year 1 of the calendar. */
+  time: number;
   /** Only present for GMs. */
   inviteCode?: string;
 }
@@ -42,6 +46,8 @@ export interface Entity {
   /** 'gm' entities are invisible to players; 'party' entities are visible to everyone in the campaign. */
   visibility: 'gm' | 'party';
   data: Data;
+  /** Notes in a small Markdown dialect, with [[Sheet name]] links to other sheets. */
+  body: string;
   /** Secret fields. Stripped by the server before anything is sent to a non-GM. */
   gmData?: Data;
   updatedAt: number;
@@ -166,6 +172,27 @@ export interface ScriptLog {
 }
 
 /** Everything a client needs to render a campaign, already filtered for the requesting member's role. */
+/** One sitting of the game: planned ahead, then run, then looked back on. */
+export interface Session {
+  id: string;
+  campaignId: string;
+  title: string;
+  /** When the group plans to meet, in real time (ms since 1970), or null if not set. */
+  scheduledAt: number | null;
+  status: 'planned' | 'running' | 'done';
+  /** What happened, for everyone. Markdown, with [[Sheet name]] links. */
+  recap: string;
+  /** Preparation notes. Game masters only. */
+  gmNotes?: string;
+  /** Who is coming, by user id. */
+  rsvps: Record<string, 'yes' | 'no' | 'maybe'>;
+  startedAt: number | null;
+  endedAt: number | null;
+  /** The stretch of the event log played in this session, for replays. */
+  firstSeq: number | null;
+  lastSeq: number | null;
+}
+
 export interface Snapshot {
   campaign: Campaign;
   role: Role;
@@ -173,6 +200,7 @@ export interface Snapshot {
   members: Member[];
   entities: Entity[];
   templates: Template[];
+  sessions: Session[];
   maps: GridMap[];
   tokens: Token[];
   combat: Combat;

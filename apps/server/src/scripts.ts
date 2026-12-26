@@ -253,6 +253,10 @@ export class ScriptRunner {
       case 'tokens.create': return await e.createToken(ctx, a);
       case 'tokens.update': return await e.updateToken(ctx, a.id, a.patch ?? {});
       case 'tokens.remove': return void await e.deleteToken(ctx, a.id);
+      case 'calendar.now': return await e.now(ctx.campaignId);
+      case 'calendar.advance': return await e.setTime(ctx, a.amount ?? {});
+      case 'calendar.set': return await e.setTime(ctx, { time: a.time });
+      case 'sessions.list': return await e.listSessions(ctx);
       case 'combat.get': return await e.viewCombat(ctx);
       case 'combat.start': return await e.startCombat(ctx, a);
       case 'combat.update': return await e.updateCombat(ctx, a);

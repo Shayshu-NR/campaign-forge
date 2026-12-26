@@ -11,6 +11,7 @@ import { Engine, viewFor, type Ctx, type StoredEvent } from './engine.js';
 import { initSandbox } from './sandbox.js';
 import { ScriptRunner } from './scripts.js';
 import { Simulator } from './simulator.js';
+import { Sync } from './sync.js';
 import { Webhooks, type WebhookOptions } from './webhooks.js';
 import { HttpError, str } from './util.js';
 
@@ -54,6 +55,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   const compendium = new Compendium(db, engine);
   const webhooks = new Webhooks(db, engine, options.webhooks);
   const simulator = new Simulator(engine);
+  const sync = new Sync(engine, scripts);
   scripts.compendium = compendium;
   if (options.packsDir) {
     const installed = await compendium.installFolder(options.packsDir);
@@ -199,6 +201,21 @@ export async function buildApp(options: AppOptions): Promise<App> {
 
   // The fights run outside the campaign lock, on a scratch copy, so the table stays usable.
   app.post('/api/campaigns/:cid/simulate', async (req) => simulator.run(await inCampaign((ctx) => simulator.prepare(ctx, body(req)))(req)));
+
+  // ---- game time and sessions --------------------------------------------------------------
+  app.get('/api/campaigns/:cid/time', inCampaign((ctx) => engine.now(ctx.campaignId)));
+  app.post('/api/campaigns/:cid/time', inCampaign((ctx, req) => engine.setTime(ctx, body(req))));
+  app.get('/api/campaigns/:cid/sessions', inCampaign((ctx) => engine.listSessions(ctx)));
+  app.post('/api/campaigns/:cid/sessions', inCampaign((ctx, req) => engine.createSession(ctx, body(req))));
+  app.patch('/api/campaigns/:cid/sessions/:id', inCampaign((ctx, req) => engine.updateSession(ctx, p(req).id, body(req))));
+  app.delete('/api/campaigns/:cid/sessions/:id', done((ctx, req) => engine.deleteSession(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/sessions/:id/rsvp', inCampaign((ctx, req) => engine.rsvp(ctx, p(req).id, body(req).answer)));
+  app.post('/api/campaigns/:cid/sessions/:id/start', inCampaign((ctx, req) => engine.startSession(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/sessions/:id/end', inCampaign((ctx, req) => engine.endSession(ctx, p(req).id, body(req))));
+
+  // ---- sync with a folder of files (the command line tool) ---------------------------------
+  app.get('/api/campaigns/:cid/sync', inCampaign((ctx) => sync.pull(ctx)));
+  app.post('/api/campaigns/:cid/sync', { bodyLimit: 20 * 1024 * 1024 }, inCampaign((ctx, req) => sync.push(ctx, body(req))));
 
   // ---- webhooks ---------------------------------------------------------------------------
   app.get('/api/campaigns/:cid/webhooks', inCampaign((ctx) => webhooks.list(ctx)));
