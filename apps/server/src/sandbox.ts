@@ -1,15 +1,20 @@
 import { transformSync } from 'esbuild';
-import { getQuickJS, shouldInterruptAfterDeadline, type QuickJSWASMModule } from 'quickjs-emscripten';
+import { newQuickJSAsyncWASMModule, shouldInterruptAfterDeadline, type QuickJSAsyncWASMModule } from 'quickjs-emscripten';
 
 /**
  * Campaign scripts run inside QuickJS compiled to WebAssembly. A script gets no Node APIs, no
  * network and no filesystem: its only way out is the single `__host(op, json)` function, which
  * the runner maps onto permission-checked engine commands. Every run has a time and memory limit.
+ *
+ * The host side is asynchronous (it talks to the database) but scripts are not: the asyncify build
+ * of QuickJS suspends the whole VM while a host call is awaited, so `entities.get(id)` simply
+ * returns a value. Only one VM can be suspended at a time, so runs are queued one after another.
  */
 
-let quickjs: QuickJSWASMModule | null = null;
+let quickjs: QuickJSAsyncWASMModule | null = null;
+let queue: Promise<unknown> = Promise.resolve();
 export async function initSandbox() {
-  quickjs ??= await getQuickJS();
+  quickjs ??= await newQuickJSAsyncWASMModule();
 }
 
 export const LIMITS = { timeoutMs: 1000, memoryBytes: 32 * 1024 * 1024, stackBytes: 512 * 1024 };
@@ -111,17 +116,28 @@ export interface RunResult {
  * Evaluates a script in a fresh VM, then optionally dispatches one event or command to it.
  * With no invocation this only discovers what the script registers, and `host` is never called.
  */
-export function runScript(js: string, host: (op: string, args: any) => unknown, invocation?: Invocation, timeoutMs = LIMITS.timeoutMs): RunResult {
+export type Host = (op: string, args: any) => unknown | Promise<unknown>;
+
+export function runScript(js: string, host: Host, invocation?: Invocation, timeoutMs = LIMITS.timeoutMs): Promise<RunResult> {
+  const run = queue.then(() => runExclusive(js, host, invocation, timeoutMs));
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function runExclusive(js: string, host: Host, invocation: Invocation | undefined, timeoutMs: number): Promise<RunResult> {
   if (!quickjs) throw new Error('initSandbox() has not been called');
   const runtime = quickjs.newRuntime();
   runtime.setMemoryLimit(LIMITS.memoryBytes);
   runtime.setMaxStackSize(LIMITS.stackBytes);
-  runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + timeoutMs));
+  // Time spent waiting on the database does not count against the script.
+  let budget = timeoutMs;
+  let resumedAt = Date.now();
+  runtime.setInterruptHandler(() => Date.now() - resumedAt > budget);
   const vm = runtime.newContext();
   const result: RunResult = { subscriptions: [], commands: [], error: null };
 
-  const evaluate = (code: string, file: string): string | undefined => {
-    const r = vm.evalCode(code, file);
+  const evaluate = async (code: string, file: string): Promise<string | undefined> => {
+    const r = await vm.evalCodeAsync(code, file);
     if (r.error) {
       const err = vm.dump(r.error);
       r.error.dispose();
@@ -134,24 +150,26 @@ export function runScript(js: string, host: (op: string, args: any) => unknown, 
   };
 
   try {
-    const hostFn = vm.newFunction('__host', (opHandle, argsHandle) => {
+    const hostFn = vm.newAsyncifiedFunction('__host', async (opHandle, argsHandle) => {
       let reply: string;
+      budget -= Date.now() - resumedAt;
       try {
-        const value = host(vm.getString(opHandle), JSON.parse(vm.getString(argsHandle)));
+        const value = await host(vm.getString(opHandle), JSON.parse(vm.getString(argsHandle)));
         reply = JSON.stringify({ value: value === undefined ? null : value });
       } catch (err) {
         reply = JSON.stringify({ error: (err as Error).message || 'Host call failed' });
       }
+      resumedAt = Date.now();
       return vm.newString(reply);
     });
     vm.setProp(vm.global, '__host', hostFn);
     hostFn.dispose();
 
-    evaluate(PRELUDE, 'prelude.js');
-    evaluate(js, 'script.ts');
-    Object.assign(result, JSON.parse(evaluate('__meta()', 'meta.js') ?? '{}'));
+    await evaluate(PRELUDE, 'prelude.js');
+    await evaluate(js, 'script.ts');
+    Object.assign(result, JSON.parse((await evaluate('__meta()', 'meta.js')) ?? '{}'));
     if (invocation) {
-      evaluate(
+      await evaluate(
         `__dispatch(${JSON.stringify(invocation.kind)}, ${JSON.stringify(invocation.name)}, ${JSON.stringify(JSON.stringify(invocation.payload ?? null))})`,
         'dispatch.js',
       );

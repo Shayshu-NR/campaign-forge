@@ -4,11 +4,15 @@ import { fileURLToPath } from 'node:url';
 import { buildApp } from './app.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const dbPath = resolve(process.env.DATABASE_PATH ?? './data/campaign-forge.db');
-mkdirSync(dirname(dbPath), { recursive: true });
+// DATABASE_URL (postgres://...) takes priority; otherwise a SQLite file is used.
+let database = process.env.DATABASE_URL;
+if (!database) {
+  database = resolve(process.env.DATABASE_PATH ?? './data/campaign-forge.db');
+  mkdirSync(dirname(database), { recursive: true });
+}
 
 const { app } = await buildApp({
-  dbPath,
+  database,
   allowRegistration: process.env.ALLOW_REGISTRATION !== 'false',
   webDir: resolve(process.env.WEB_DIR ?? resolve(here, '../../web/dist')),
   logger: true,

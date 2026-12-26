@@ -38,6 +38,7 @@ pnpm start      # serves the app and API on http://localhost:3000
 |---|---|---|
 | `PORT` | `3000` | Port to listen on |
 | `DATABASE_PATH` | `./data/campaign-forge.db` | SQLite database file |
+| `DATABASE_URL` | unset | A `postgres://` URL. When set, PostgreSQL is used instead of SQLite. |
 | `ALLOW_REGISTRATION` | `true` | Set to `false` to stop new sign-ups. The first account can always be created. |
 
 Put it behind a reverse proxy with TLS before exposing it to the internet. The proxy must pass

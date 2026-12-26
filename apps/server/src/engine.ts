@@ -95,23 +95,24 @@ function publicCombat(c: Combat): Combat {
 export class Engine {
   listeners = new Set<(e: StoredEvent) => void>();
   /** Set by the script runner. Called once per event, after the command that caused it has finished its writes. */
-  scriptHook: ((e: StoredEvent) => void) | null = null;
-  commandHook: ((ctx: Ctx, name: string, args: string[]) => boolean) | null = null;
-  private queue: StoredEvent[] = [];
-  private draining = false;
+  scriptHook: ((e: StoredEvent) => Promise<void>) | null = null;
+  commandHook: ((ctx: Ctx, name: string, args: string[]) => Promise<boolean>) | null = null;
+  /** Events waiting for scripts, per campaign. */
+  private pending = new Map<string, { queue: StoredEvent[]; draining: boolean }>();
+  private chains = new Map<string, Promise<void>>();
 
   constructor(readonly db: Db) {}
 
   // ---- membership and permissions -------------------------------------------------------
 
-  roleOf(campaignId: string, userId: string): Role | null {
-    const row = this.db.prepare('SELECT role FROM members WHERE campaign_id = ? AND user_id = ?').get(campaignId, userId) as
+  async roleOf(campaignId: string, userId: string): Promise<Role | null> {
+    const row = await this.db.get('SELECT role FROM members WHERE campaign_id = ? AND user_id = ?', [campaignId, userId]) as
       | { role: Role } | undefined;
     return row?.role ?? null;
   }
 
-  ctxForUser(campaignId: string, user: User): Ctx {
-    const role = this.roleOf(campaignId, user.id);
+  async ctxForUser(campaignId: string, user: User): Promise<Ctx> {
+    const role = await this.roleOf(campaignId, user.id);
     if (!role) throw new HttpError(404, 'Campaign not found');
     return { campaignId, role, userId: user.id, depth: 0, actor: { type: 'user', id: user.id, name: user.username } };
   }
@@ -125,165 +126,166 @@ export class Engine {
 
   // ---- events ---------------------------------------------------------------------------
 
-  emit(ctx: Ctx, type: string, payload: unknown, v: Visibility = { audience: 'all' }): StoredEvent {
+  async emit(ctx: Ctx, type: string, payload: unknown, v: Visibility = { audience: 'all' }): Promise<StoredEvent> {
     const ts = Date.now();
-    const info = this.db.prepare(
-      'INSERT INTO events (campaign_id, type, payload, public_payload, audience, actor, depth, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(
-      ctx.campaignId, type, JSON.stringify(payload ?? {}),
+    const row = await this.db.get<{ seq: number }>('INSERT INTO events (campaign_id, type, payload, public_payload, audience, actor, depth, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq', [ctx.campaignId, type, JSON.stringify(payload ?? {}),
       v.publicPayload === undefined ? null : JSON.stringify(v.publicPayload),
       typeof v.audience === 'string' ? v.audience : JSON.stringify(v.audience),
-      JSON.stringify(ctx.actor), ctx.depth, ts,
-    );
+      JSON.stringify(ctx.actor), ctx.depth, ts,]);
     const event: StoredEvent = {
-      seq: Number(info.lastInsertRowid), campaignId: ctx.campaignId, type, payload: payload ?? {},
+      seq: Number(row!.seq), campaignId: ctx.campaignId, type, payload: payload ?? {},
       publicPayload: v.publicPayload, audience: v.audience, actor: ctx.actor, depth: ctx.depth, ts,
     };
     for (const listener of this.listeners) listener(event);
     // Script diagnostics never trigger scripts, so a failing script cannot feed itself.
     if (!type.startsWith('script.')) {
-      this.queue.push(event);
-      this.drain();
+      let pending = this.pending.get(ctx.campaignId);
+      if (!pending) this.pending.set(ctx.campaignId, (pending = { queue: [], draining: false }));
+      pending.queue.push(event);
+      await this.drain(ctx.campaignId, pending);
     }
     return event;
   }
 
   /** Runs scripts for queued events. Scripts emit more events, which join the same queue instead of recursing. */
-  private drain() {
-    if (this.draining || !this.scriptHook) return;
-    this.draining = true;
+  private async drain(campaignId: string, pending: { queue: StoredEvent[]; draining: boolean }) {
+    if (pending.draining || !this.scriptHook) return;
+    pending.draining = true;
     let handled = 0;
     try {
-      while (this.queue.length) {
-        const event = this.queue.shift()!;
-        if (++handled > MAX_CASCADE) {
-          this.queue.length = 0;
-          break;
-        }
-        this.scriptHook(event);
+      while (pending.queue.length) {
+        const event = pending.queue.shift()!;
+        if (++handled > MAX_CASCADE) break;
+        await this.scriptHook(event);
       }
     } finally {
-      this.draining = false;
+      this.pending.delete(campaignId);
     }
   }
 
-  events(ctx: Ctx, after: number, limit: number): GameEvent[] {
-    const rows = this.db.prepare('SELECT * FROM events WHERE campaign_id = ? AND seq > ? ORDER BY seq LIMIT ?')
-      .all(ctx.campaignId, after, Math.min(Math.max(limit, 1), 500));
+  /**
+   * Runs one command at a time per campaign. Commands read, decide and write across several
+   * awaits, so without this two requests could interleave and overwrite each other.
+   */
+  locked<T>(campaignId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.chains.get(campaignId) ?? Promise.resolve();
+    const result = previous.then(fn, fn);
+    const tail = result.then(() => {}, () => {});
+    this.chains.set(campaignId, tail);
+    void tail.then(() => {
+      if (this.chains.get(campaignId) === tail) this.chains.delete(campaignId);
+    });
+    return result;
+  }
+
+  async events(ctx: Ctx, after: number, limit: number): Promise<GameEvent[]> {
+    const rows = await this.db.all('SELECT * FROM events WHERE campaign_id = ? AND seq > ? ORDER BY seq LIMIT ?', [ctx.campaignId, after, Math.min(Math.max(limit, 1), 500)]);
     return rows.map(eventFromRow).map((e) => viewFor(e, ctx.role, ctx.userId)).filter((e): e is GameEvent => !!e);
   }
 
   // ---- campaigns ------------------------------------------------------------------------
 
-  private campaignRow(id: string): any {
-    const row = this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  private async campaignRow(id: string): Promise<any> {
+    const row = await this.db.get('SELECT * FROM campaigns WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Campaign not found');
     return row;
   }
 
-  campaign(id: string, forGm: boolean): Campaign {
-    const r = this.campaignRow(id);
+  async campaign(id: string, forGm: boolean): Promise<Campaign> {
+    const r = await this.campaignRow(id);
     return {
       id: r.id, name: r.name, description: r.description, system: r.system, activeMapId: r.active_map_id,
       ...(forGm ? { inviteCode: r.invite_code } : {}),
     };
   }
 
-  members(campaignId: string): Member[] {
-    return this.db.prepare(
-      'SELECT m.user_id AS userId, u.username, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.campaign_id = ? ORDER BY u.username',
-    ).all(campaignId) as Member[];
+  async members(campaignId: string): Promise<Member[]> {
+    return await this.db.all('SELECT m.user_id AS "userId", u.username, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.campaign_id = ? ORDER BY u.username', [campaignId]) as Member[];
   }
 
-  listCampaigns(user: User) {
-    return this.db.prepare(
-      'SELECT c.id, c.name, c.description, c.system, m.role FROM campaigns c JOIN members m ON m.campaign_id = c.id WHERE m.user_id = ? ORDER BY c.created_at DESC',
-    ).all(user.id);
+  async listCampaigns(user: User) {
+    return await this.db.all('SELECT c.id, c.name, c.description, c.system, m.role FROM campaigns c JOIN members m ON m.campaign_id = c.id WHERE m.user_id = ? ORDER BY c.created_at DESC', [user.id]);
   }
 
-  createCampaign(user: User, input: any): Campaign {
+  async createCampaign(user: User, input: any): Promise<Campaign> {
     const id = newId();
-    this.db.prepare('INSERT INTO campaigns (id, name, description, system, invite_code, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, str(input.name, 'name', 100), str(input.description ?? '', 'description', 2000, 0),
-        str(input.system ?? '', 'system', 100, 0), randomBytes(6).toString('base64url'), Date.now());
-    this.db.prepare('INSERT INTO members (campaign_id, user_id, role) VALUES (?, ?, ?)').run(id, user.id, 'gm');
-    return this.campaign(id, true);
+    await this.db.run('INSERT INTO campaigns (id, name, description, system, invite_code, created_at) VALUES (?, ?, ?, ?, ?, ?)', [id, str(input.name, 'name', 100), str(input.description ?? '', 'description', 2000, 0),
+        str(input.system ?? '', 'system', 100, 0), randomBytes(6).toString('base64url'), Date.now()]);
+    await this.db.run('INSERT INTO members (campaign_id, user_id, role) VALUES (?, ?, ?)', [id, user.id, 'gm']);
+    return await this.campaign(id, true);
   }
 
-  joinCampaign(user: User, code: unknown): Campaign {
-    const row = this.db.prepare('SELECT id FROM campaigns WHERE invite_code = ?').get(String(code ?? '').trim()) as
+  async joinCampaign(user: User, code: unknown): Promise<Campaign> {
+    const row = await this.db.get('SELECT id FROM campaigns WHERE invite_code = ?', [String(code ?? '').trim()]) as
       | { id: string } | undefined;
     if (!row) throw new HttpError(404, 'That invite code does not match any campaign');
-    if (!this.roleOf(row.id, user.id)) {
-      this.db.prepare('INSERT INTO members (campaign_id, user_id, role) VALUES (?, ?, ?)').run(row.id, user.id, 'player');
-      this.emit(this.ctxForUser(row.id, user), 'member.joined', { members: this.members(row.id) });
+    if (!await this.roleOf(row.id, user.id)) {
+      await this.db.run('INSERT INTO members (campaign_id, user_id, role) VALUES (?, ?, ?)', [row.id, user.id, 'player']);
+      await this.emit(await this.ctxForUser(row.id, user), 'member.joined', { members: await this.members(row.id) });
     }
-    return this.campaign(row.id, false);
+    return await this.campaign(row.id, false);
   }
 
-  updateCampaign(ctx: Ctx, patch: any): Campaign {
+  async updateCampaign(ctx: Ctx, patch: any): Promise<Campaign> {
     this.gm(ctx);
-    const before = this.campaignRow(ctx.campaignId);
+    const before = await this.campaignRow(ctx.campaignId);
     const next = {
       name: patch.name === undefined ? before.name : str(patch.name, 'name', 100),
       description: patch.description === undefined ? before.description : str(patch.description, 'description', 2000, 0),
       system: patch.system === undefined ? before.system : str(patch.system, 'system', 100, 0),
       activeMapId: patch.activeMapId === undefined ? before.active_map_id : patch.activeMapId,
     };
-    if (next.activeMapId !== null) this.map(ctx, next.activeMapId);
-    const old = before.active_map_id ? this.map(ctx, before.active_map_id) : null;
-    this.db.prepare('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ? WHERE id = ?')
-      .run(next.name, next.description, next.system, next.activeMapId, ctx.campaignId);
-    this.emit(ctx, 'campaign.updated', { campaign: this.campaign(ctx.campaignId, true) },
-      vis({ campaign: this.campaign(ctx.campaignId, false) }));
+    if (next.activeMapId !== null) await this.map(ctx, next.activeMapId);
+    const old = before.active_map_id ? await this.map(ctx, before.active_map_id) : null;
+    await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ? WHERE id = ?', [next.name, next.description, next.system, next.activeMapId, ctx.campaignId]);
+    await this.emit(ctx, 'campaign.updated', { campaign: await this.campaign(ctx.campaignId, true) },
+      vis({ campaign: await this.campaign(ctx.campaignId, false) }));
     if (next.activeMapId !== before.active_map_id) {
       // Players only ever hold the active map, so switching maps swaps what they can see.
-      if (old) this.emit(ctx, 'map.updated', { map: old }, vis({ id: old.id, removed: true }));
-      if (next.activeMapId) this.emitMap(ctx, 'map.updated', this.map(ctx, next.activeMapId));
+      if (old) await this.emit(ctx, 'map.updated', { map: old }, vis({ id: old.id, removed: true }));
+      if (next.activeMapId) await this.emitMap(ctx, 'map.updated', await this.map(ctx, next.activeMapId));
     }
-    return this.campaign(ctx.campaignId, true);
+    return await this.campaign(ctx.campaignId, true);
   }
 
-  regenerateInvite(ctx: Ctx): Campaign {
+  async regenerateInvite(ctx: Ctx): Promise<Campaign> {
     this.gm(ctx);
-    this.db.prepare('UPDATE campaigns SET invite_code = ? WHERE id = ?').run(randomBytes(6).toString('base64url'), ctx.campaignId);
-    return this.campaign(ctx.campaignId, true);
+    await this.db.run('UPDATE campaigns SET invite_code = ? WHERE id = ?', [randomBytes(6).toString('base64url'), ctx.campaignId]);
+    return await this.campaign(ctx.campaignId, true);
   }
 
-  setMemberRole(ctx: Ctx, userId: string, roleIn: unknown | null): Member[] {
+  async setMemberRole(ctx: Ctx, userId: string, roleIn: unknown | null): Promise<Member[]> {
     this.gm(ctx);
-    const current = this.roleOf(ctx.campaignId, userId);
+    const current = await this.roleOf(ctx.campaignId, userId);
     if (!current) throw new HttpError(404, 'That person is not in this campaign');
     const role = roleIn === null ? null : oneOf(roleIn, 'role', ROLES);
-    const gmCount = this.members(ctx.campaignId).filter((m) => m.role === 'gm').length;
+    const gmCount = (await this.members(ctx.campaignId)).filter((m) => m.role === 'gm').length;
     if (current === 'gm' && role !== 'gm' && gmCount === 1) throw new HttpError(400, 'A campaign needs at least one game master');
-    if (role) this.db.prepare('UPDATE members SET role = ? WHERE campaign_id = ? AND user_id = ?').run(role, ctx.campaignId, userId);
-    else this.db.prepare('DELETE FROM members WHERE campaign_id = ? AND user_id = ?').run(ctx.campaignId, userId);
-    const members = this.members(ctx.campaignId);
-    this.emit(ctx, 'member.updated', { members, userId, role });
+    if (role) await this.db.run('UPDATE members SET role = ? WHERE campaign_id = ? AND user_id = ?', [role, ctx.campaignId, userId]);
+    else await this.db.run('DELETE FROM members WHERE campaign_id = ? AND user_id = ?', [ctx.campaignId, userId]);
+    const members = await this.members(ctx.campaignId);
+    await this.emit(ctx, 'member.updated', { members, userId, role });
     return members;
   }
 
-  deleteCampaign(ctx: Ctx) {
+  async deleteCampaign(ctx: Ctx) {
     this.gm(ctx);
-    this.db.prepare('DELETE FROM campaigns WHERE id = ?').run(ctx.campaignId);
+    await this.db.run('DELETE FROM campaigns WHERE id = ?', [ctx.campaignId]);
   }
 
-  snapshot(ctx: Ctx, me: User): Snapshot {
+  async snapshot(ctx: Ctx, me: User): Promise<Snapshot> {
     const isGm = ctx.role === 'gm';
-    const campaign = this.campaign(ctx.campaignId, isGm);
-    const allMaps = this.listMapsRaw(ctx.campaignId);
+    const campaign = await this.campaign(ctx.campaignId, isGm);
+    const allMaps = await this.listMapsRaw(ctx.campaignId);
     const maps = isGm ? allMaps : allMaps.filter((m) => m.id === campaign.activeMapId).map(publicMap);
-    const allTokens = (this.db.prepare('SELECT * FROM tokens WHERE campaign_id = ?').all(ctx.campaignId) as any[]).map(tokenFromRow);
+    const allTokens = (await this.db.all('SELECT * FROM tokens WHERE campaign_id = ?', [ctx.campaignId]) as any[]).map(tokenFromRow);
     const tokens = isGm ? allTokens : allTokens.filter((t) => this.tokenPublic(t, maps.find((m) => m.id === t.mapId), campaign.activeMapId));
-    const combat = this.combat(ctx.campaignId);
-    const logRows = this.db.prepare(
-      "SELECT * FROM events WHERE campaign_id = ? AND type IN ('chat.message', 'dice.rolled') ORDER BY seq DESC LIMIT 200",
-    ).all(ctx.campaignId) as any[];
-    const lastSeq = (this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?').get(ctx.campaignId) as { s: number }).s;
+    const combat = await this.combat(ctx.campaignId);
+    const logRows = await this.db.all("SELECT * FROM events WHERE campaign_id = ? AND type IN ('chat.message', 'dice.rolled') ORDER BY seq DESC LIMIT 200", [ctx.campaignId]) as any[];
+    const lastSeq = (await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [ctx.campaignId]) as { s: number }).s;
     return {
-      campaign, role: ctx.role, me, members: this.members(ctx.campaignId),
-      entities: this.listEntities(ctx), maps, tokens,
+      campaign, role: ctx.role, me, members: await this.members(ctx.campaignId),
+      entities: await this.listEntities(ctx), maps, tokens,
       combat: isGm ? combat : publicCombat(combat),
       log: logRows.reverse().map(eventFromRow).map((e) => viewFor(e, ctx.role, ctx.userId)).filter((e): e is GameEvent => !!e),
       lastSeq,
@@ -292,40 +294,48 @@ export class Engine {
 
   // ---- entities -------------------------------------------------------------------------
 
-  private entityRaw(ctx: Ctx, id: string): Entity {
-    const row = this.db.prepare('SELECT * FROM entities WHERE id = ? AND campaign_id = ?').get(id, ctx.campaignId);
+  private async entityRaw(ctx: Ctx, id: string): Promise<Entity> {
+    const row = await this.db.get('SELECT * FROM entities WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
     const entity = row ? entityFromRow(row) : null;
     // A hidden entity must look exactly like a missing one to players.
     if (!entity || (ctx.role !== 'gm' && entity.visibility !== 'party')) throw new HttpError(404, 'Entity not found');
     return entity;
   }
 
-  entity(ctx: Ctx, id: string): Entity {
-    const e = this.entityRaw(ctx, id);
+  async entity(ctx: Ctx, id: string): Promise<Entity> {
+    const e = await this.entityRaw(ctx, id);
     return ctx.role === 'gm' ? e : publicEntity(e)!;
   }
 
-  listEntities(ctx: Ctx, kind?: string): Entity[] {
-    const rows = this.db.prepare('SELECT * FROM entities WHERE campaign_id = ? ORDER BY kind, name').all(ctx.campaignId) as any[];
+  async listEntities(ctx: Ctx, kind?: string): Promise<Entity[]> {
+    const rows = await this.db.all('SELECT * FROM entities WHERE campaign_id = ? ORDER BY kind, name', [ctx.campaignId]) as any[];
     const all = rows.map(entityFromRow).filter((e) => !kind || e.kind === kind);
     return ctx.role === 'gm' ? all : all.map(publicEntity).filter((e): e is Entity => !!e);
   }
 
+  /** Insert or replace a row by id. Column order comes from the object, so adding a column is a one-line change. */
+  private async upsert(table: string, row: Record<string, unknown>) {
+    const cols = Object.keys(row);
+    await this.db.run(
+      `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
+       ON CONFLICT(id) DO UPDATE SET ${cols.filter((c) => c !== 'id').map((c) => `${c} = excluded.${c}`).join(', ')}`,
+      Object.values(row),
+    );
+  }
+
   private saveEntity(e: Entity) {
-    this.db.prepare(
-      `INSERT INTO entities (id, campaign_id, kind, name, owner_id, visibility, data, gm_data, updated_at)
-       VALUES (@id, @campaignId, @kind, @name, @ownerId, @visibility, @data, @gmData, @updatedAt)
-       ON CONFLICT(id) DO UPDATE SET kind = @kind, name = @name, owner_id = @ownerId, visibility = @visibility,
-         data = @data, gm_data = @gmData, updated_at = @updatedAt`,
-    ).run({ ...e, data: JSON.stringify(e.data), gmData: JSON.stringify(e.gmData ?? {}) });
+    return this.upsert('entities', {
+      id: e.id, campaign_id: e.campaignId, kind: e.kind, name: e.name, owner_id: e.ownerId, visibility: e.visibility,
+      data: JSON.stringify(e.data), gm_data: JSON.stringify(e.gmData ?? {}), updated_at: e.updatedAt,
+    });
   }
 
-  private emitEntity(ctx: Ctx, type: string, e: Entity, wasVisible: boolean) {
+  private async emitEntity(ctx: Ctx, type: string, e: Entity, wasVisible: boolean) {
     const pub = publicEntity(e);
-    this.emit(ctx, type, { entity: e }, pub ? vis({ entity: pub }) : wasVisible ? vis({ id: e.id, removed: true }) : vis(undefined));
+    await this.emit(ctx, type, { entity: e }, pub ? vis({ entity: pub }) : wasVisible ? vis({ id: e.id, removed: true }) : vis(undefined));
   }
 
-  createEntity(ctx: Ctx, input: any): Entity {
+  async createEntity(ctx: Ctx, input: any): Promise<Entity> {
     this.writer(ctx);
     const isGm = ctx.role === 'gm';
     const entity: Entity = {
@@ -338,15 +348,15 @@ export class Engine {
       gmData: isGm ? mergeData({}, input.gmData ?? {}, 'gmData') : {},
       updatedAt: Date.now(),
     };
-    if (entity.ownerId && !this.roleOf(ctx.campaignId, entity.ownerId)) throw new HttpError(400, 'The owner must be a member of the campaign');
-    this.saveEntity(entity);
-    this.emitEntity(ctx, 'entity.created', entity, false);
+    if (entity.ownerId && !await this.roleOf(ctx.campaignId, entity.ownerId)) throw new HttpError(400, 'The owner must be a member of the campaign');
+    await this.saveEntity(entity);
+    await this.emitEntity(ctx, 'entity.created', entity, false);
     return isGm ? entity : publicEntity(entity)!;
   }
 
-  updateEntity(ctx: Ctx, id: string, patch: any): Entity {
+  async updateEntity(ctx: Ctx, id: string, patch: any): Promise<Entity> {
     this.writer(ctx);
-    const before = this.entityRaw(ctx, id);
+    const before = await this.entityRaw(ctx, id);
     const isGm = ctx.role === 'gm';
     if (!isGm && before.ownerId !== ctx.userId) throw new HttpError(403, 'You can only edit sheets you own');
     if (!isGm && (patch.gmData !== undefined || patch.visibility !== undefined || patch.ownerId !== undefined))
@@ -361,69 +371,69 @@ export class Engine {
       ownerId: patch.ownerId === undefined ? before.ownerId : patch.ownerId,
       updatedAt: Date.now(),
     };
-    if (next.ownerId && !this.roleOf(ctx.campaignId, next.ownerId)) throw new HttpError(400, 'The owner must be a member of the campaign');
-    this.saveEntity(next);
-    this.emitEntity(ctx, 'entity.updated', next, before.visibility === 'party');
+    if (next.ownerId && !await this.roleOf(ctx.campaignId, next.ownerId)) throw new HttpError(400, 'The owner must be a member of the campaign');
+    await this.saveEntity(next);
+    await this.emitEntity(ctx, 'entity.updated', next, before.visibility === 'party');
     return isGm ? next : publicEntity(next)!;
   }
 
-  deleteEntity(ctx: Ctx, id: string) {
+  async deleteEntity(ctx: Ctx, id: string) {
     this.writer(ctx);
-    const e = this.entityRaw(ctx, id);
+    const e = await this.entityRaw(ctx, id);
     if (ctx.role !== 'gm' && e.ownerId !== ctx.userId) throw new HttpError(403, 'You can only delete sheets you own');
-    this.db.prepare('DELETE FROM entities WHERE id = ?').run(id);
-    this.db.prepare('UPDATE tokens SET entity_id = NULL WHERE entity_id = ?').run(id);
-    this.emit(ctx, 'entity.deleted', { id }, e.visibility === 'party' ? vis({ id }) : vis(undefined));
+    await this.db.run('DELETE FROM entities WHERE id = ?', [id]);
+    await this.db.run('UPDATE tokens SET entity_id = NULL WHERE entity_id = ?', [id]);
+    await this.emit(ctx, 'entity.deleted', { id }, e.visibility === 'party' ? vis({ id }) : vis(undefined));
   }
 
   // ---- maps -----------------------------------------------------------------------------
 
-  private listMapsRaw(campaignId: string): GridMap[] {
-    return (this.db.prepare('SELECT * FROM maps WHERE campaign_id = ? ORDER BY name').all(campaignId) as any[]).map(mapFromRow);
+  private async listMapsRaw(campaignId: string): Promise<GridMap[]> {
+    return (await this.db.all('SELECT * FROM maps WHERE campaign_id = ? ORDER BY name', [campaignId]) as any[]).map(mapFromRow);
   }
 
-  private activeMapId(campaignId: string): string | null {
-    return this.campaignRow(campaignId).active_map_id;
+  private async activeMapId(campaignId: string): Promise<string | null> {
+    return (await this.campaignRow(campaignId)).active_map_id;
   }
 
-  listMaps(ctx: Ctx): GridMap[] {
-    const maps = this.listMapsRaw(ctx.campaignId);
-    return ctx.role === 'gm' ? maps : maps.filter((m) => m.id === this.activeMapId(ctx.campaignId)).map(publicMap);
+  async listMaps(ctx: Ctx): Promise<GridMap[]> {
+    const maps = await this.listMapsRaw(ctx.campaignId);
+    if (ctx.role === 'gm') return maps;
+    const active = await this.activeMapId(ctx.campaignId);
+    return maps.filter((m) => m.id === active).map(publicMap);
   }
 
-  map(ctx: Ctx, id: string): GridMap {
-    const row = this.db.prepare('SELECT * FROM maps WHERE id = ? AND campaign_id = ?').get(id, ctx.campaignId);
-    if (!row || (ctx.role !== 'gm' && id !== this.activeMapId(ctx.campaignId))) throw new HttpError(404, 'Map not found');
+  async map(ctx: Ctx, id: string): Promise<GridMap> {
+    const row = await this.db.get('SELECT * FROM maps WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
+    if (!row || (ctx.role !== 'gm' && id !== await this.activeMapId(ctx.campaignId))) throw new HttpError(404, 'Map not found');
     return ctx.role === 'gm' ? mapFromRow(row) : publicMap(mapFromRow(row));
   }
 
   private saveMap(m: GridMap) {
-    this.db.prepare(
-      `INSERT INTO maps (id, campaign_id, parent_id, name, cols, rows, background_url, fog_enabled, revealed, walls)
-       VALUES (@id, @campaignId, @parentId, @name, @cols, @rows, @backgroundUrl, @fog, @revealed, @walls)
-       ON CONFLICT(id) DO UPDATE SET parent_id = @parentId, name = @name, cols = @cols, rows = @rows,
-         background_url = @backgroundUrl, fog_enabled = @fog, revealed = @revealed, walls = @walls`,
-    ).run({ ...m, fog: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls), fogEnabled: undefined });
+    return this.upsert('maps', {
+      id: m.id, campaign_id: m.campaignId, parent_id: m.parentId, name: m.name, cols: m.cols, rows: m.rows,
+      background_url: m.backgroundUrl, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls),
+    });
   }
 
   private tokenPublic(t: Token, map: GridMap | undefined, activeMapId: string | null): boolean {
     return !!map && map.id === activeMapId && tokenVisibleToPlayers(t, map);
   }
 
-  private tokensOn(mapId: string): Token[] {
-    return (this.db.prepare('SELECT * FROM tokens WHERE map_id = ?').all(mapId) as any[]).map(tokenFromRow);
+  private async tokensOn(mapId: string): Promise<Token[]> {
+    return (await this.db.all('SELECT * FROM tokens WHERE map_id = ?', [mapId]) as any[]).map(tokenFromRow);
   }
 
   /** Map events reach players only for the active map, and carry the tokens they may now see on it. */
-  private emitMap(ctx: Ctx, type: string, map: GridMap) {
-    const active = this.activeMapId(ctx.campaignId);
+  private async emitMap(ctx: Ctx, type: string, map: GridMap) {
+    const active = await this.activeMapId(ctx.campaignId);
     const publicPayload = map.id === active
-      ? { map: publicMap(map), tokens: this.tokensOn(map.id).filter((t) => this.tokenPublic(t, map, active)) }
+      ? { map: publicMap(map), tokens: (await this.tokensOn(map.id)).filter((t) => this.tokenPublic(t, map, active)) }
       : undefined;
-    this.emit(ctx, type, { map }, vis(publicPayload));
+    await this.emit(ctx, type, { map }, vis(publicPayload));
   }
 
-  createMap(ctx: Ctx, input: any): GridMap {
+  async createMap(ctx: Ctx, input: any): Promise<GridMap> {
     this.gm(ctx);
     const map: GridMap = {
       id: newId(), campaignId: ctx.campaignId, parentId: input.parentId ?? null,
@@ -431,16 +441,16 @@ export class Engine {
       backgroundUrl: input.backgroundUrl ? str(input.backgroundUrl, 'backgroundUrl', 2000) : null,
       fogEnabled: !!input.fogEnabled, revealed: [], walls: [],
     };
-    if (map.parentId) this.map(ctx, map.parentId);
-    this.saveMap(map);
-    this.emitMap(ctx, 'map.created', map);
-    if (!this.activeMapId(ctx.campaignId)) this.updateCampaign(ctx, { activeMapId: map.id });
+    if (map.parentId) await this.map(ctx, map.parentId);
+    await this.saveMap(map);
+    await this.emitMap(ctx, 'map.created', map);
+    if (!await this.activeMapId(ctx.campaignId)) await this.updateCampaign(ctx, { activeMapId: map.id });
     return map;
   }
 
-  updateMap(ctx: Ctx, id: string, patch: any): GridMap {
+  async updateMap(ctx: Ctx, id: string, patch: any): Promise<GridMap> {
     this.gm(ctx);
-    const before = this.map(ctx, id);
+    const before = await this.map(ctx, id);
     const next: GridMap = {
       ...before,
       name: patch.name === undefined ? before.name : str(patch.name, 'name', 120),
@@ -451,17 +461,17 @@ export class Engine {
       fogEnabled: patch.fogEnabled === undefined ? before.fogEnabled : !!patch.fogEnabled,
     };
     if (next.parentId === id) throw new HttpError(400, 'A map cannot be its own parent');
-    if (next.parentId) this.map(ctx, next.parentId);
-    this.saveMap(next);
-    this.emitMap(ctx, 'map.updated', next);
+    if (next.parentId) await this.map(ctx, next.parentId);
+    await this.saveMap(next);
+    await this.emitMap(ctx, 'map.updated', next);
     return next;
   }
 
   /** Adds or removes cells from a map layer: 'revealed' (fog of war) or 'walls'. */
-  setCells(ctx: Ctx, id: string, layerIn: unknown, cellsIn: unknown, on: boolean): GridMap {
+  async setCells(ctx: Ctx, id: string, layerIn: unknown, cellsIn: unknown, on: boolean): Promise<GridMap> {
     this.gm(ctx);
     const layer = oneOf(layerIn, 'layer', ['revealed', 'walls'] as const);
-    const map = this.map(ctx, id);
+    const map = await this.map(ctx, id);
     if (!Array.isArray(cellsIn) || cellsIn.length > 40_000) throw new HttpError(400, '"cells" must be a list of [x, y] pairs');
     const set = new Set(map[layer]);
     for (const cell of cellsIn) {
@@ -471,82 +481,81 @@ export class Engine {
       else set.delete(cellKey(x!, y!));
     }
     const next = { ...map, [layer]: [...set] };
-    this.saveMap(next);
-    this.emitMap(ctx, 'map.updated', next);
+    await this.saveMap(next);
+    await this.emitMap(ctx, 'map.updated', next);
     return next;
   }
 
-  deleteMap(ctx: Ctx, id: string) {
+  async deleteMap(ctx: Ctx, id: string) {
     this.gm(ctx);
-    this.map(ctx, id);
-    const wasActive = this.activeMapId(ctx.campaignId) === id;
-    if (wasActive) this.db.prepare('UPDATE campaigns SET active_map_id = NULL WHERE id = ?').run(ctx.campaignId);
-    this.db.prepare('UPDATE maps SET parent_id = NULL WHERE parent_id = ?').run(id);
-    this.db.prepare('DELETE FROM maps WHERE id = ?').run(id);
-    this.emit(ctx, 'map.deleted', { id }, wasActive ? vis({ id }) : vis(undefined));
+    await this.map(ctx, id);
+    const wasActive = await this.activeMapId(ctx.campaignId) === id;
+    if (wasActive) await this.db.run('UPDATE campaigns SET active_map_id = NULL WHERE id = ?', [ctx.campaignId]);
+    await this.db.run('UPDATE maps SET parent_id = NULL WHERE parent_id = ?', [id]);
+    await this.db.run('DELETE FROM maps WHERE id = ?', [id]);
+    await this.emit(ctx, 'map.deleted', { id }, wasActive ? vis({ id }) : vis(undefined));
     if (wasActive)
-      this.emit(ctx, 'campaign.updated', { campaign: this.campaign(ctx.campaignId, true) }, vis({ campaign: this.campaign(ctx.campaignId, false) }));
+      await this.emit(ctx, 'campaign.updated', { campaign: await this.campaign(ctx.campaignId, true) }, vis({ campaign: await this.campaign(ctx.campaignId, false) }));
   }
 
   // ---- tokens ---------------------------------------------------------------------------
 
-  private tokenRaw(ctx: Ctx, id: string): { token: Token; map: GridMap; visible: boolean } {
-    const row = this.db.prepare('SELECT * FROM tokens WHERE id = ? AND campaign_id = ?').get(id, ctx.campaignId);
+  private async tokenRaw(ctx: Ctx, id: string): Promise<{ token: Token; map: GridMap; visible: boolean }> {
+    const row = await this.db.get('SELECT * FROM tokens WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
     if (!row) throw new HttpError(404, 'Token not found');
     const token = tokenFromRow(row);
-    const map = mapFromRow(this.db.prepare('SELECT * FROM maps WHERE id = ?').get(token.mapId));
-    const visible = this.tokenPublic(token, map, this.activeMapId(ctx.campaignId));
+    const map = mapFromRow(await this.db.get('SELECT * FROM maps WHERE id = ?', [token.mapId]));
+    const visible = this.tokenPublic(token, map, await this.activeMapId(ctx.campaignId));
     if (ctx.role !== 'gm' && !visible) throw new HttpError(404, 'Token not found');
     return { token, map, visible };
   }
 
-  token(ctx: Ctx, id: string): Token {
-    return this.tokenRaw(ctx, id).token;
+  async token(ctx: Ctx, id: string): Promise<Token> {
+    return (await this.tokenRaw(ctx, id)).token;
   }
 
-  listTokens(ctx: Ctx, mapId?: string): Token[] {
-    const active = this.activeMapId(ctx.campaignId);
-    const maps = new Map(this.listMapsRaw(ctx.campaignId).map((m) => [m.id, m]));
-    const all = (this.db.prepare('SELECT * FROM tokens WHERE campaign_id = ?').all(ctx.campaignId) as any[]).map(tokenFromRow);
+  async listTokens(ctx: Ctx, mapId?: string): Promise<Token[]> {
+    const active = await this.activeMapId(ctx.campaignId);
+    const maps = new Map((await this.listMapsRaw(ctx.campaignId)).map((m) => [m.id, m]));
+    const all = (await this.db.all('SELECT * FROM tokens WHERE campaign_id = ?', [ctx.campaignId]) as any[]).map(tokenFromRow);
     return all.filter((t) => (!mapId || t.mapId === mapId) && (ctx.role === 'gm' || this.tokenPublic(t, maps.get(t.mapId), active)));
   }
 
   private saveToken(t: Token) {
-    this.db.prepare(
-      `INSERT INTO tokens (id, campaign_id, map_id, entity_id, label, x, y, size, color, hidden)
-       VALUES (@id, @campaignId, @mapId, @entityId, @label, @x, @y, @size, @color, @hidden)
-       ON CONFLICT(id) DO UPDATE SET entity_id = @entityId, label = @label, x = @x, y = @y, size = @size, color = @color, hidden = @hidden`,
-    ).run({ ...t, hidden: t.hidden ? 1 : 0 });
+    return this.upsert('tokens', {
+      id: t.id, campaign_id: t.campaignId, map_id: t.mapId, entity_id: t.entityId, label: t.label,
+      x: t.x, y: t.y, size: t.size, color: t.color, hidden: t.hidden ? 1 : 0,
+    });
   }
 
-  private emitToken(ctx: Ctx, type: string, token: Token, map: GridMap, wasVisible: boolean, extra: object = {}) {
-    const visible = this.tokenPublic(token, map, this.activeMapId(ctx.campaignId));
-    this.emit(ctx, type, { token, ...extra },
+  private async emitToken(ctx: Ctx, type: string, token: Token, map: GridMap, wasVisible: boolean, extra: object = {}) {
+    const visible = this.tokenPublic(token, map, await this.activeMapId(ctx.campaignId));
+    await this.emit(ctx, type, { token, ...extra },
       visible ? vis({ token, ...extra }) : wasVisible ? vis({ id: token.id, removed: true }) : vis(undefined));
   }
 
-  createToken(ctx: Ctx, input: any): Token {
+  async createToken(ctx: Ctx, input: any): Promise<Token> {
     this.gm(ctx);
-    const map = this.map(ctx, str(input.mapId, 'mapId', 40));
+    const map = await this.map(ctx, str(input.mapId, 'mapId', 40));
     const token: Token = {
       id: newId(), campaignId: ctx.campaignId, mapId: map.id, entityId: input.entityId ?? null,
       label: str(input.label, 'label', 60), x: int(input.x ?? 0, 'x', 0, map.cols - 1), y: int(input.y ?? 0, 'y', 0, map.rows - 1),
       size: int(input.size ?? 1, 'size', 1, 8), color: str(input.color ?? '#3d5a80', 'color', 30), hidden: !!input.hidden,
     };
-    if (token.entityId) this.entityRaw(ctx, token.entityId);
-    this.saveToken(token);
-    this.emitToken(ctx, 'token.created', token, map, false);
+    if (token.entityId) await this.entityRaw(ctx, token.entityId);
+    await this.saveToken(token);
+    await this.emitToken(ctx, 'token.created', token, map, false);
     return token;
   }
 
-  updateToken(ctx: Ctx, id: string, patch: any): Token {
+  async updateToken(ctx: Ctx, id: string, patch: any): Promise<Token> {
     this.writer(ctx);
-    const { token: before, map, visible } = this.tokenRaw(ctx, id);
+    const { token: before, map, visible } = await this.tokenRaw(ctx, id);
     const isGm = ctx.role === 'gm';
     const moveOnly = Object.keys(patch).every((k) => k === 'x' || k === 'y');
     if (!isGm) {
       const owner = before.entityId
-        ? (this.db.prepare('SELECT owner_id FROM entities WHERE id = ?').get(before.entityId) as { owner_id: string | null } | undefined)?.owner_id
+        ? (await this.db.get('SELECT owner_id FROM entities WHERE id = ?', [before.entityId]) as { owner_id: string | null } | undefined)?.owner_id
         : null;
       if (!moveOnly || !owner || owner !== ctx.userId) throw new HttpError(403, 'You can only move tokens for sheets you own');
     }
@@ -561,36 +570,36 @@ export class Engine {
       entityId: patch.entityId === undefined ? before.entityId : patch.entityId,
     };
     if (!isGm && map.walls.includes(cellKey(next.x, next.y))) throw new HttpError(400, 'A wall is in the way');
-    if (next.entityId && next.entityId !== before.entityId) this.entityRaw(ctx, next.entityId);
-    this.saveToken(next);
+    if (next.entityId && next.entityId !== before.entityId) await this.entityRaw(ctx, next.entityId);
+    await this.saveToken(next);
     const moved = next.x !== before.x || next.y !== before.y;
-    this.emitToken(ctx, moved && moveOnly ? 'token.moved' : 'token.updated', next, map, visible,
+    await this.emitToken(ctx, moved && moveOnly ? 'token.moved' : 'token.updated', next, map, visible,
       moved ? { from: { x: before.x, y: before.y } } : {});
     return next;
   }
 
-  deleteToken(ctx: Ctx, id: string) {
+  async deleteToken(ctx: Ctx, id: string) {
     this.gm(ctx);
-    const { visible } = this.tokenRaw(ctx, id);
-    this.db.prepare('DELETE FROM tokens WHERE id = ?').run(id);
-    this.emit(ctx, 'token.deleted', { id }, visible ? vis({ id }) : vis(undefined));
+    const { visible } = await this.tokenRaw(ctx, id);
+    await this.db.run('DELETE FROM tokens WHERE id = ?', [id]);
+    await this.emit(ctx, 'token.deleted', { id }, visible ? vis({ id }) : vis(undefined));
   }
 
   // ---- combat ---------------------------------------------------------------------------
 
-  combat(campaignId: string): Combat {
-    return JSON.parse(this.campaignRow(campaignId).combat);
+  async combat(campaignId: string): Promise<Combat> {
+    return JSON.parse((await this.campaignRow(campaignId)).combat);
   }
 
-  viewCombat(ctx: Ctx): Combat {
-    const c = this.combat(ctx.campaignId);
+  async viewCombat(ctx: Ctx): Promise<Combat> {
+    const c = await this.combat(ctx.campaignId);
     return ctx.role === 'gm' ? c : publicCombat(c);
   }
 
-  private saveCombat(ctx: Ctx, combat: Combat, type: string, extra: (c: Combat) => object = () => ({})) {
-    this.db.prepare('UPDATE campaigns SET combat = ? WHERE id = ?').run(JSON.stringify(combat), ctx.campaignId);
+  private async saveCombat(ctx: Ctx, combat: Combat, type: string, extra: (c: Combat) => object = () => ({})) {
+    await this.db.run('UPDATE campaigns SET combat = ? WHERE id = ?', [JSON.stringify(combat), ctx.campaignId]);
     const pub = publicCombat(combat);
-    this.emit(ctx, type, { combat, ...extra(combat) }, vis({ combat: pub, ...extra(pub) }));
+    await this.emit(ctx, type, { combat, ...extra(combat) }, vis({ combat: pub, ...extra(pub) }));
   }
 
   private combatants(input: unknown): Combatant[] {
@@ -605,70 +614,70 @@ export class Engine {
 
   private current = (c: Combat) => ({ combatant: c.combatants.find((x) => x.id === c.currentId) ?? null });
 
-  startCombat(ctx: Ctx, input: any): Combat {
+  async startCombat(ctx: Ctx, input: any): Promise<Combat> {
     this.gm(ctx);
     const combatants = this.combatants(input.combatants ?? []);
     const combat: Combat = { active: true, round: 1, currentId: combatants[0]?.id ?? null, combatants };
-    this.saveCombat(ctx, combat, 'combat.started');
-    if (combat.currentId) this.emitTurn(ctx, combat);
+    await this.saveCombat(ctx, combat, 'combat.started');
+    if (combat.currentId) await this.emitTurn(ctx, combat);
     return combat;
   }
 
   /** Replaces the combatant list mid-fight (reinforcements, deaths, re-rolled initiative). */
-  updateCombat(ctx: Ctx, input: any): Combat {
+  async updateCombat(ctx: Ctx, input: any): Promise<Combat> {
     this.gm(ctx);
-    const before = this.combat(ctx.campaignId);
+    const before = await this.combat(ctx.campaignId);
     if (!before.active) throw new HttpError(400, 'No combat is running');
     const combatants = this.combatants(input.combatants ?? []);
     const currentId = combatants.some((c) => c.id === before.currentId) ? before.currentId : (combatants[0]?.id ?? null);
     const combat = { ...before, combatants, currentId };
-    this.saveCombat(ctx, combat, 'combat.updated');
+    await this.saveCombat(ctx, combat, 'combat.updated');
     return combat;
   }
 
-  private emitTurn(ctx: Ctx, combat: Combat) {
+  private async emitTurn(ctx: Ctx, combat: Combat) {
     const pub = publicCombat(combat);
-    this.emit(ctx, 'turn.started', { combat, round: combat.round, ...this.current(combat) },
+    await this.emit(ctx, 'turn.started', { combat, round: combat.round, ...this.current(combat) },
       vis({ combat: pub, round: combat.round, ...this.current(pub) }));
   }
 
-  nextTurn(ctx: Ctx): Combat {
+  async nextTurn(ctx: Ctx): Promise<Combat> {
     this.writer(ctx);
-    const before = this.combat(ctx.campaignId);
+    const before = await this.combat(ctx.campaignId);
     if (!before.active || !before.combatants.length) throw new HttpError(400, 'No combat is running');
     const index = before.combatants.findIndex((c) => c.id === before.currentId);
     if (ctx.role !== 'gm') {
       const entityId = before.combatants[index]?.entityId;
       const owner = entityId
-        ? (this.db.prepare('SELECT owner_id FROM entities WHERE id = ?').get(entityId) as { owner_id: string | null } | undefined)?.owner_id
+        ? (await this.db.get('SELECT owner_id FROM entities WHERE id = ?', [entityId]) as { owner_id: string | null } | undefined)?.owner_id
         : null;
       if (!owner || owner !== ctx.userId) throw new HttpError(403, 'You can only end your own turn');
     }
     const nextIndex = (index + 1) % before.combatants.length;
     const wrapped = nextIndex <= index;
     const combat: Combat = { ...before, currentId: before.combatants[nextIndex]!.id, round: before.round + (wrapped ? 1 : 0) };
-    this.db.prepare('UPDATE campaigns SET combat = ? WHERE id = ?').run(JSON.stringify(combat), ctx.campaignId);
-    if (wrapped) this.emit(ctx, 'round.started', { combat, round: combat.round }, vis({ combat: publicCombat(combat), round: combat.round }));
-    this.emitTurn(ctx, combat);
+    await this.db.run('UPDATE campaigns SET combat = ? WHERE id = ?', [JSON.stringify(combat), ctx.campaignId]);
+    if (wrapped) await this.emit(ctx, 'round.started', { combat, round: combat.round }, vis({ combat: publicCombat(combat), round: combat.round }));
+    await this.emitTurn(ctx, combat);
     return combat;
   }
 
-  endCombat(ctx: Ctx): Combat {
+  async endCombat(ctx: Ctx): Promise<Combat> {
     this.gm(ctx);
     const combat: Combat = { active: false, round: 0, currentId: null, combatants: [] };
-    this.saveCombat(ctx, combat, 'combat.ended');
+    await this.saveCombat(ctx, combat, 'combat.ended');
     return combat;
   }
 
   // ---- dice and chat --------------------------------------------------------------------
 
-  roll(ctx: Ctx, exprIn: unknown, opts: any = {}): RollResult {
+  async roll(ctx: Ctx, exprIn: unknown, opts: any = {}): Promise<RollResult> {
     this.writer(ctx);
     const expr = str(exprIn, 'expr', 200);
     const vars: Record<string, number> = {};
     if (opts.entityId) {
       // Numeric sheet fields become @variables, so "1d20+@str" works in any game system.
-      const e = this.entity(ctx, opts.entityId);
+      const e = await this.entity(ctx, opts.entityId);
       for (const [k, v] of Object.entries({ ...e.data, ...(e.gmData ?? {}) })) if (typeof v === 'number') vars[k] = v;
     }
     if (opts.vars) for (const [k, v] of Object.entries(obj(opts.vars, 'vars'))) if (typeof v === 'number') vars[k] = v;
@@ -683,60 +692,60 @@ export class Engine {
     if (opts.silent && ctx.actor.type === 'script') return result;
     const label = opts.label ? str(opts.label, 'label', 120) : '';
     const audience = opts.secret ? (ctx.userId ? [ctx.userId] : 'gm') : 'all';
-    this.emit(ctx, 'dice.rolled', { ...result, label, secret: !!opts.secret }, { audience });
+    await this.emit(ctx, 'dice.rolled', { ...result, label, secret: !!opts.secret }, { audience });
     return result;
   }
 
-  chat(ctx: Ctx, textIn: unknown, opts: any = {}) {
+  async chat(ctx: Ctx, textIn: unknown, opts: any = {}) {
     this.writer(ctx);
     const text = str(textIn, 'text', 2000);
-    this.emit(ctx, 'chat.message', { text }, { audience: opts.gmOnly ? 'gm' : 'all' });
+    await this.emit(ctx, 'chat.message', { text }, { audience: opts.gmOnly ? 'gm' : 'all' });
     if (text.startsWith('!') && ctx.actor.type === 'user') {
       const [name = '', ...args] = text.slice(1).trim().split(/\s+/);
-      const handled = !!name && !!this.commandHook?.(ctx, name.toLowerCase(), args);
+      const handled = !!name && !!(await this.commandHook?.(ctx, name.toLowerCase(), args));
       if (!handled) {
         const system: Ctx = { ...ctx, actor: { type: 'system', id: 'system', name: 'Campaign Forge' } };
-        this.emit(system, 'chat.message', { text: `No script provides the command "!${name}".` }, { audience: ctx.userId ? [ctx.userId] : 'gm' });
+        await this.emit(system, 'chat.message', { text: `No script provides the command "!${name}".` }, { audience: ctx.userId ? [ctx.userId] : 'gm' });
       }
     }
   }
 
   // ---- import and export ----------------------------------------------------------------
 
-  exportCampaign(ctx: Ctx) {
+  async exportCampaign(ctx: Ctx) {
     this.gm(ctx);
-    const c = this.campaign(ctx.campaignId, false);
+    const c = await this.campaign(ctx.campaignId, false);
     return {
       format: 'campaign-forge/v1',
       campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId },
-      entities: this.listEntities(ctx).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
-      maps: this.listMapsRaw(ctx.campaignId).map(({ campaignId: _c, ...m }) => m),
-      tokens: this.listTokens(ctx).map(({ campaignId: _c, ...t }) => t),
-      scripts: (this.db.prepare('SELECT name, source, enabled FROM scripts WHERE campaign_id = ?').all(ctx.campaignId) as any[])
+      entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
+      maps: (await this.listMapsRaw(ctx.campaignId)).map(({ campaignId: _c, ...m }) => m),
+      tokens: (await this.listTokens(ctx)).map(({ campaignId: _c, ...t }) => t),
+      scripts: (await this.db.all('SELECT name, source, enabled FROM scripts WHERE campaign_id = ?', [ctx.campaignId]) as any[])
         .map((s) => ({ name: s.name, source: s.source, enabled: !!s.enabled })),
     };
   }
 
   /** Creates a new campaign from an export file. Ids are regenerated and references remapped. */
-  importCampaign(user: User, file: any, saveScript: (ctx: Ctx, input: any) => unknown): Campaign {
+  async importCampaign(user: User, file: any, saveScript: (ctx: Ctx, input: any) => Promise<unknown>): Promise<Campaign> {
     if (obj(file, 'file').format !== 'campaign-forge/v1') throw new HttpError(400, 'This is not a Campaign Forge export (format "campaign-forge/v1")');
-    const campaign = this.createCampaign(user, obj(file.campaign, 'campaign'));
-    const ctx = this.ctxForUser(campaign.id, user);
+    const campaign = await this.createCampaign(user, obj(file.campaign, 'campaign'));
+    const ctx = await this.ctxForUser(campaign.id, user);
     const ids = new Map<string, string>();
-    for (const e of file.entities ?? []) ids.set(e.id, this.createEntity(ctx, { ...e, ownerId: null }).id);
+    for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
     const maps: any[] = file.maps ?? [];
     for (const m of maps) {
-      const created = this.createMap(ctx, { ...m, parentId: null });
+      const created = await this.createMap(ctx, { ...m, parentId: null });
       ids.set(m.id, created.id);
-      this.setCells(ctx, created.id, 'revealed', m.revealed ?? [], true);
-      this.setCells(ctx, created.id, 'walls', m.walls ?? [], true);
+      await this.setCells(ctx, created.id, 'revealed', m.revealed ?? [], true);
+      await this.setCells(ctx, created.id, 'walls', m.walls ?? [], true);
     }
-    for (const m of maps) if (m.parentId && ids.has(m.parentId)) this.updateMap(ctx, ids.get(m.id)!, { parentId: ids.get(m.parentId) });
+    for (const m of maps) if (m.parentId && ids.has(m.parentId)) await this.updateMap(ctx, ids.get(m.id)!, { parentId: ids.get(m.parentId) });
     for (const t of file.tokens ?? [])
-      if (ids.has(t.mapId)) this.createToken(ctx, { ...t, mapId: ids.get(t.mapId), entityId: ids.get(t.entityId) ?? null });
+      if (ids.has(t.mapId)) await this.createToken(ctx, { ...t, mapId: ids.get(t.mapId), entityId: ids.get(t.entityId) ?? null });
     const active = ids.get(file.campaign.activeMapId);
-    if (active) this.updateCampaign(ctx, { activeMapId: active });
-    for (const s of file.scripts ?? []) saveScript(ctx, s);
-    return this.campaign(campaign.id, true);
+    if (active) await this.updateCampaign(ctx, { activeMapId: active });
+    for (const s of file.scripts ?? []) await saveScript(ctx, s);
+    return await this.campaign(campaign.id, true);
   }
 }

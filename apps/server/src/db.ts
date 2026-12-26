@@ -1,116 +1,193 @@
 import Database from 'better-sqlite3';
+import pg from 'pg';
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  password_hash TEXT NOT NULL,
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS auth_tokens (
-  token_hash TEXT PRIMARY KEY,
-  id TEXT NOT NULL UNIQUE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,            -- 'session' (browser login) or 'api' (automation)
-  label TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS campaigns (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  system TEXT NOT NULL DEFAULT '',
-  active_map_id TEXT,
-  invite_code TEXT NOT NULL UNIQUE,
-  combat TEXT NOT NULL DEFAULT '{"active":false,"round":0,"currentId":null,"combatants":[]}',
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS members (
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role TEXT NOT NULL,
-  PRIMARY KEY (campaign_id, user_id)
-);
-CREATE TABLE IF NOT EXISTS entities (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  name TEXT NOT NULL,
-  owner_id TEXT,
-  visibility TEXT NOT NULL,
-  data TEXT NOT NULL DEFAULT '{}',
-  gm_data TEXT NOT NULL DEFAULT '{}',
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS entities_campaign ON entities(campaign_id);
-CREATE TABLE IF NOT EXISTS maps (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  parent_id TEXT,
-  name TEXT NOT NULL,
-  cols INTEGER NOT NULL,
-  rows INTEGER NOT NULL,
-  background_url TEXT,
-  fog_enabled INTEGER NOT NULL DEFAULT 0,
-  revealed TEXT NOT NULL DEFAULT '[]',
-  walls TEXT NOT NULL DEFAULT '[]'
-);
-CREATE TABLE IF NOT EXISTS tokens (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  map_id TEXT NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
-  entity_id TEXT,
-  label TEXT NOT NULL,
-  x INTEGER NOT NULL,
-  y INTEGER NOT NULL,
-  size INTEGER NOT NULL DEFAULT 1,
-  color TEXT NOT NULL,
-  hidden INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS events (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  type TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  public_payload TEXT,           -- what non-GMs receive instead of payload, when set
-  audience TEXT NOT NULL,        -- 'all', 'gm', or a JSON array of user ids
-  actor TEXT NOT NULL,
-  depth INTEGER NOT NULL DEFAULT 0,
-  ts INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS events_campaign ON events(campaign_id, seq);
-CREATE TABLE IF NOT EXISTS scripts (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  source TEXT NOT NULL,
-  enabled INTEGER NOT NULL DEFAULT 1,
-  subscriptions TEXT NOT NULL DEFAULT '[]',
-  commands TEXT NOT NULL DEFAULT '[]',
-  error TEXT,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS script_logs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  script_id TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
-  ts INTEGER NOT NULL,
-  level TEXT NOT NULL,
-  message TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS script_state (
-  script_id TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
-  key TEXT NOT NULL,
-  value TEXT NOT NULL,
-  PRIMARY KEY (script_id, key)
-);
-`;
+/**
+ * A deliberately small database interface so the same engine runs on SQLite and PostgreSQL.
+ * SQL is written once, with `?` placeholders, in the subset both databases share:
+ * JSON is stored as TEXT, booleans as 0/1, timestamps as milliseconds in BIGINT columns.
+ */
+export interface Db {
+  dialect: 'sqlite' | 'postgres';
+  get<T = any>(sql: string, params?: unknown[]): Promise<T | undefined>;
+  all<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
+  run(sql: string, params?: unknown[]): Promise<void>;
+  close(): Promise<void>;
+}
 
-export type Db = Database.Database;
+/** Each entry runs once, in order. Never edit a migration that has shipped; add a new one. */
+const MIGRATIONS: string[] = [
+  // 1: the 0.1 schema
+  `
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS auth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    created_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS campaigns (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    system TEXT NOT NULL DEFAULT '',
+    active_map_id TEXT,
+    invite_code TEXT NOT NULL UNIQUE,
+    combat TEXT NOT NULL DEFAULT '{"active":false,"round":0,"currentId":null,"combatants":[]}',
+    created_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS members (
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS entities (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    owner_id TEXT,
+    visibility TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    gm_data TEXT NOT NULL DEFAULT '{}',
+    updated_at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS entities_campaign ON entities(campaign_id);
+  CREATE TABLE IF NOT EXISTS maps (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    parent_id TEXT,
+    name TEXT NOT NULL,
+    cols INTEGER NOT NULL,
+    rows INTEGER NOT NULL,
+    background_url TEXT,
+    fog_enabled INTEGER NOT NULL DEFAULT 0,
+    revealed TEXT NOT NULL DEFAULT '[]',
+    walls TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE TABLE IF NOT EXISTS tokens (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    map_id TEXT NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+    entity_id TEXT,
+    label TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    size INTEGER NOT NULL DEFAULT 1,
+    color TEXT NOT NULL,
+    hidden INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS events (
+    seq {{serial}},
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    public_payload TEXT,
+    audience TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    depth INTEGER NOT NULL DEFAULT 0,
+    ts BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS events_campaign ON events(campaign_id, seq);
+  CREATE TABLE IF NOT EXISTS scripts (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    subscriptions TEXT NOT NULL DEFAULT '[]',
+    commands TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    updated_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS script_logs (
+    id {{serial}},
+    script_id TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
+    ts BIGINT NOT NULL,
+    level TEXT NOT NULL,
+    message TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS script_state (
+    script_id TEXT NOT NULL REFERENCES scripts(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (script_id, key)
+  );
+  `,
+  // 2: case-insensitive usernames without relying on a database-specific collation
+  `
+  ALTER TABLE users ADD COLUMN username_key TEXT;
+  UPDATE users SET username_key = lower(username);
+  CREATE UNIQUE INDEX users_username_lower ON users(username_key);
+  `,
+];
 
-export function openDb(path: string): Db {
+const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);
+
+async function migrate(db: Db) {
+  await db.run('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
+  const row = await db.get<{ version: number }>('SELECT MAX(version) AS version FROM schema_version');
+  let version = row?.version ?? 0;
+  const serial = db.dialect === 'sqlite' ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY';
+  for (; version < MIGRATIONS.length; version++) {
+    for (const sql of statements(MIGRATIONS[version]!.replaceAll('{{serial}}', serial))) await db.run(sql);
+    await db.run('INSERT INTO schema_version (version) VALUES (?)', [version + 1]);
+  }
+}
+
+function openSqlite(path: string): Db {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
-  db.exec(SCHEMA);
+  const cache = new Map<string, Database.Statement>();
+  const prepare = (sql: string) => {
+    let s = cache.get(sql);
+    if (!s) cache.set(sql, (s = db.prepare(sql)));
+    return s;
+  };
+  return {
+    dialect: 'sqlite',
+    get: async (sql, params = []) => prepare(sql).get(...params) as any,
+    all: async (sql, params = []) => prepare(sql).all(...params) as any[],
+    // Statements with RETURNING must be read, so run() goes through all() when rows may come back.
+    run: async (sql, params = []) => void (prepare(sql).reader ? prepare(sql).all(...params) : prepare(sql).run(...params)),
+    close: async () => void db.close(),
+  };
+}
+
+// PostgreSQL returns BIGINT as text by default; every BIGINT here is a timestamp or sequence number that fits a double.
+pg.types.setTypeParser(20, Number);
+
+function openPostgres(url: string): Db {
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  const cache = new Map<string, string>();
+  const convert = (sql: string) => {
+    let out = cache.get(sql);
+    if (!out) {
+      let n = 0;
+      cache.set(sql, (out = sql.replace(/\?/g, () => `$${++n}`)));
+    }
+    return out;
+  };
+  return {
+    dialect: 'postgres',
+    get: async (sql, params = []) => (await pool.query(convert(sql), params)).rows[0],
+    all: async (sql, params = []) => (await pool.query(convert(sql), params)).rows,
+    run: async (sql, params = []) => void (await pool.query(convert(sql), params)),
+    close: () => pool.end(),
+  };
+}
+
+/** `location` is a postgres:// URL or a SQLite file path (":memory:" for a throwaway database). */
+export async function openDb(location: string): Promise<Db> {
+  const db = /^postgres(ql)?:\/\//.test(location) ? openPostgres(location) : openSqlite(location);
+  await migrate(db);
   return db;
 }

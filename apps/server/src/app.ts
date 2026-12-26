@@ -4,23 +4,37 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { User } from '@campaign-forge/core';
 import { Auth } from './auth.js';
-import { openDb } from './db.js';
-import { Engine, viewFor, type Ctx } from './engine.js';
+import { openDb, type Db } from './db.js';
+import { Engine, viewFor, type Ctx, type StoredEvent } from './engine.js';
 import { initSandbox } from './sandbox.js';
 import { ScriptRunner } from './scripts.js';
 import { HttpError, str } from './util.js';
 
 export interface AppOptions {
-  dbPath: string;
+  /** A postgres:// URL, a SQLite file path, or ":memory:". */
+  database: string;
   allowRegistration?: boolean;
   /** Directory of the built web client, served at "/" when it exists. */
   webDir?: string;
   logger?: boolean;
 }
 
-export async function buildApp(options: AppOptions): Promise<{ app: FastifyInstance; engine: Engine; scripts: ScriptRunner }> {
+export interface App {
+  app: FastifyInstance;
+  engine: Engine;
+  scripts: ScriptRunner;
+  db: Db;
+}
+
+type Req = FastifyRequest;
+const body = (req: Req): any => (req.body && typeof req.body === 'object' ? req.body : {});
+const p = (req: Req): any => req.params;
+const q = (req: Req): any => req.query;
+const OK = { ok: true };
+
+export async function buildApp(options: AppOptions): Promise<App> {
   await initSandbox();
-  const db = openDb(options.dbPath);
+  const db = await openDb(options.database);
   const auth = new Auth(db, options.allowRegistration ?? true);
   const engine = new Engine(db);
   const scripts = new ScriptRunner(engine);
@@ -33,140 +47,126 @@ export async function buildApp(options: AppOptions): Promise<{ app: FastifyInsta
     app.log.error(err);
     return reply.status(500).send({ error: 'Something went wrong on the server' });
   });
-  app.addHook('onClose', async () => void db.close());
+  app.addHook('onClose', () => db.close());
 
-  const bearer = (req: FastifyRequest) => {
+  const bearer = (req: Req) => {
     const header = req.headers.authorization;
     return header?.startsWith('Bearer ') ? header.slice(7) : undefined;
   };
-  const user = (req: FastifyRequest): User => {
-    const u = auth.userForToken(bearer(req));
+  const user = async (req: Req): Promise<User> => {
+    const u = await auth.userForToken(bearer(req));
     if (!u) throw new HttpError(401, 'Sign in to continue');
     return u;
   };
-  /** Resolves the caller's membership of the campaign in the URL. */
-  const ctx = (req: FastifyRequest): Ctx => engine.ctxForUser((req.params as any).cid, user(req));
-  const body = (req: FastifyRequest): any => (req.body && typeof req.body === 'object' ? req.body : {});
-  const p = (req: FastifyRequest): any => req.params;
+  /**
+   * Wraps a campaign route: signs the caller in, takes the campaign's lock, and resolves their
+   * membership inside it, so a role change and a command can never interleave.
+   */
+  const inCampaign = <T>(fn: (ctx: Ctx, req: Req, u: User) => T | Promise<T>) => async (req: Req) => {
+    const u = await user(req);
+    const campaignId: string = p(req).cid;
+    return engine.locked(campaignId, async () => fn(await engine.ctxForUser(campaignId, u), req, u));
+  };
+  const done = (fn: (ctx: Ctx, req: Req) => Promise<unknown>) => inCampaign(async (ctx, req) => (await fn(ctx, req), OK));
 
   // ---- accounts ---------------------------------------------------------------------------
-  app.post('/api/auth/register', async (req) => auth.register(body(req).username, body(req).password));
-  app.post('/api/auth/login', async (req) => auth.login(body(req).username, body(req).password));
+  app.post('/api/auth/register', (req) => auth.register(body(req).username, body(req).password));
+  app.post('/api/auth/login', (req) => auth.login(body(req).username, body(req).password));
   app.post('/api/auth/logout', async (req) => {
     const token = bearer(req);
-    if (token) auth.revoke(token);
-    return { ok: true };
+    if (token) await auth.revoke(token);
+    return OK;
   });
-  app.get('/api/me', async (req) => ({ user: user(req) }));
-  app.get('/api/tokens', async (req) => auth.listApiTokens(user(req).id));
-  app.post('/api/tokens', async (req) => auth.issue(user(req).id, 'api', str(body(req).label, 'label', 80)));
-  app.delete('/api/tokens/:id', async (req) => {
-    auth.revokeApiToken(user(req).id, p(req).id);
-    return { ok: true };
-  });
+  app.get('/api/me', async (req) => ({ user: await user(req) }));
+  app.get('/api/tokens', async (req) => auth.listApiTokens((await user(req)).id));
+  app.post('/api/tokens', async (req) => auth.issue((await user(req)).id, 'api', str(body(req).label, 'label', 80)));
+  app.delete('/api/tokens/:id', async (req) => (await auth.revokeApiToken((await user(req)).id, p(req).id), OK));
 
   // ---- campaigns --------------------------------------------------------------------------
-  app.get('/api/campaigns', async (req) => engine.listCampaigns(user(req)));
-  app.post('/api/campaigns', async (req) => engine.createCampaign(user(req), body(req)));
-  app.post('/api/campaigns/join', async (req) => engine.joinCampaign(user(req), body(req).code));
-  app.post('/api/campaigns/import', async (req) => engine.importCampaign(user(req), body(req), (c, s) => scripts.create(c, s)));
-  app.get('/api/campaigns/:cid', async (req) => engine.snapshot(ctx(req), user(req)));
-  app.patch('/api/campaigns/:cid', async (req) => engine.updateCampaign(ctx(req), body(req)));
-  app.delete('/api/campaigns/:cid', async (req) => {
-    engine.deleteCampaign(ctx(req));
-    return { ok: true };
-  });
-  app.get('/api/campaigns/:cid/export', async (req) => engine.exportCampaign(ctx(req)));
-  app.post('/api/campaigns/:cid/invite', async (req) => engine.regenerateInvite(ctx(req)));
-  app.get('/api/campaigns/:cid/members', async (req) => (ctx(req), engine.members(p(req).cid)));
-  app.patch('/api/campaigns/:cid/members/:uid', async (req) => engine.setMemberRole(ctx(req), p(req).uid, body(req).role));
-  app.delete('/api/campaigns/:cid/members/:uid', async (req) => engine.setMemberRole(ctx(req), p(req).uid, null));
-  app.get('/api/campaigns/:cid/events', async (req) => {
-    const q = req.query as any;
-    return engine.events(ctx(req), Number(q.after) || 0, Number(q.limit) || 200);
-  });
+  app.get('/api/campaigns', async (req) => engine.listCampaigns(await user(req)));
+  app.post('/api/campaigns', async (req) => engine.createCampaign(await user(req), body(req)));
+  app.post('/api/campaigns/join', async (req) => engine.joinCampaign(await user(req), body(req).code));
+  app.post('/api/campaigns/import', async (req) => engine.importCampaign(await user(req), body(req), (c, s) => scripts.create(c, s)));
+  app.get('/api/campaigns/:cid', inCampaign((ctx, _req, u) => engine.snapshot(ctx, u)));
+  app.patch('/api/campaigns/:cid', inCampaign((ctx, req) => engine.updateCampaign(ctx, body(req))));
+  app.delete('/api/campaigns/:cid', done((ctx) => engine.deleteCampaign(ctx)));
+  app.get('/api/campaigns/:cid/export', inCampaign((ctx) => engine.exportCampaign(ctx)));
+  app.post('/api/campaigns/:cid/invite', inCampaign((ctx) => engine.regenerateInvite(ctx)));
+  app.get('/api/campaigns/:cid/members', inCampaign((ctx) => engine.members(ctx.campaignId)));
+  app.patch('/api/campaigns/:cid/members/:uid', inCampaign((ctx, req) => engine.setMemberRole(ctx, p(req).uid, body(req).role)));
+  app.delete('/api/campaigns/:cid/members/:uid', inCampaign((ctx, req) => engine.setMemberRole(ctx, p(req).uid, null)));
+  app.get('/api/campaigns/:cid/events', inCampaign((ctx, req) => engine.events(ctx, Number(q(req).after) || 0, Number(q(req).limit) || 200)));
 
   // ---- entities ---------------------------------------------------------------------------
-  app.get('/api/campaigns/:cid/entities', async (req) => engine.listEntities(ctx(req), (req.query as any).kind));
-  app.post('/api/campaigns/:cid/entities', async (req) => engine.createEntity(ctx(req), body(req)));
-  app.get('/api/campaigns/:cid/entities/:id', async (req) => engine.entity(ctx(req), p(req).id));
-  app.patch('/api/campaigns/:cid/entities/:id', async (req) => engine.updateEntity(ctx(req), p(req).id, body(req)));
-  app.delete('/api/campaigns/:cid/entities/:id', async (req) => {
-    engine.deleteEntity(ctx(req), p(req).id);
-    return { ok: true };
-  });
+  app.get('/api/campaigns/:cid/entities', inCampaign((ctx, req) => engine.listEntities(ctx, q(req).kind)));
+  app.post('/api/campaigns/:cid/entities', inCampaign((ctx, req) => engine.createEntity(ctx, body(req))));
+  app.get('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.entity(ctx, p(req).id)));
+  app.patch('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.updateEntity(ctx, p(req).id, body(req))));
+  app.delete('/api/campaigns/:cid/entities/:id', done((ctx, req) => engine.deleteEntity(ctx, p(req).id)));
 
   // ---- maps and tokens --------------------------------------------------------------------
-  app.get('/api/campaigns/:cid/maps', async (req) => engine.listMaps(ctx(req)));
-  app.post('/api/campaigns/:cid/maps', async (req) => engine.createMap(ctx(req), body(req)));
-  app.get('/api/campaigns/:cid/maps/:id', async (req) => engine.map(ctx(req), p(req).id));
-  app.patch('/api/campaigns/:cid/maps/:id', async (req) => engine.updateMap(ctx(req), p(req).id, body(req)));
-  app.post('/api/campaigns/:cid/maps/:id/cells', async (req) =>
-    engine.setCells(ctx(req), p(req).id, body(req).layer, body(req).cells, body(req).on !== false));
-  app.delete('/api/campaigns/:cid/maps/:id', async (req) => {
-    engine.deleteMap(ctx(req), p(req).id);
-    return { ok: true };
-  });
-  app.get('/api/campaigns/:cid/tokens', async (req) => engine.listTokens(ctx(req), (req.query as any).mapId));
-  app.post('/api/campaigns/:cid/tokens', async (req) => engine.createToken(ctx(req), body(req)));
-  app.patch('/api/campaigns/:cid/tokens/:id', async (req) => engine.updateToken(ctx(req), p(req).id, body(req)));
-  app.delete('/api/campaigns/:cid/tokens/:id', async (req) => {
-    engine.deleteToken(ctx(req), p(req).id);
-    return { ok: true };
-  });
+  app.get('/api/campaigns/:cid/maps', inCampaign((ctx) => engine.listMaps(ctx)));
+  app.post('/api/campaigns/:cid/maps', inCampaign((ctx, req) => engine.createMap(ctx, body(req))));
+  app.get('/api/campaigns/:cid/maps/:id', inCampaign((ctx, req) => engine.map(ctx, p(req).id)));
+  app.patch('/api/campaigns/:cid/maps/:id', inCampaign((ctx, req) => engine.updateMap(ctx, p(req).id, body(req))));
+  app.post('/api/campaigns/:cid/maps/:id/cells', inCampaign((ctx, req) =>
+    engine.setCells(ctx, p(req).id, body(req).layer, body(req).cells, body(req).on !== false)));
+  app.delete('/api/campaigns/:cid/maps/:id', done((ctx, req) => engine.deleteMap(ctx, p(req).id)));
+  app.get('/api/campaigns/:cid/tokens', inCampaign((ctx, req) => engine.listTokens(ctx, q(req).mapId)));
+  app.post('/api/campaigns/:cid/tokens', inCampaign((ctx, req) => engine.createToken(ctx, body(req))));
+  app.patch('/api/campaigns/:cid/tokens/:id', inCampaign((ctx, req) => engine.updateToken(ctx, p(req).id, body(req))));
+  app.delete('/api/campaigns/:cid/tokens/:id', done((ctx, req) => engine.deleteToken(ctx, p(req).id)));
 
   // ---- play -------------------------------------------------------------------------------
-  app.get('/api/campaigns/:cid/combat', async (req) => engine.viewCombat(ctx(req)));
-  app.post('/api/campaigns/:cid/combat/start', async (req) => engine.startCombat(ctx(req), body(req)));
-  app.put('/api/campaigns/:cid/combat', async (req) => engine.updateCombat(ctx(req), body(req)));
-  app.post('/api/campaigns/:cid/combat/next', async (req) => {
-    const c = ctx(req);
-    engine.nextTurn(c);
-    return engine.viewCombat(c);
-  });
-  app.post('/api/campaigns/:cid/combat/end', async (req) => engine.endCombat(ctx(req)));
-  app.post('/api/campaigns/:cid/roll', async (req) => {
+  app.get('/api/campaigns/:cid/combat', inCampaign((ctx) => engine.viewCombat(ctx)));
+  app.post('/api/campaigns/:cid/combat/start', inCampaign((ctx, req) => engine.startCombat(ctx, body(req))));
+  app.put('/api/campaigns/:cid/combat', inCampaign((ctx, req) => engine.updateCombat(ctx, body(req))));
+  app.post('/api/campaigns/:cid/combat/next', inCampaign(async (ctx) => (await engine.nextTurn(ctx), engine.viewCombat(ctx))));
+  app.post('/api/campaigns/:cid/combat/end', inCampaign((ctx) => engine.endCombat(ctx)));
+  app.post('/api/campaigns/:cid/roll', inCampaign((ctx, req) => {
     const { expr, silent: _ignored, ...opts } = body(req);
-    return engine.roll(ctx(req), expr, opts);
-  });
-  app.post('/api/campaigns/:cid/chat', async (req) => {
-    engine.chat(ctx(req), body(req).text);
-    return { ok: true };
-  });
+    return engine.roll(ctx, expr, opts);
+  }));
+  app.post('/api/campaigns/:cid/chat', done((ctx, req) => engine.chat(ctx, body(req).text)));
 
   // ---- scripts ----------------------------------------------------------------------------
-  app.get('/api/campaigns/:cid/scripts', async (req) => scripts.list(ctx(req)));
-  app.post('/api/campaigns/:cid/scripts', async (req) => scripts.create(ctx(req), body(req)));
-  app.get('/api/campaigns/:cid/scripts/:id', async (req) => scripts.get(ctx(req), p(req).id));
-  app.patch('/api/campaigns/:cid/scripts/:id', async (req) => scripts.update(ctx(req), p(req).id, body(req)));
-  app.delete('/api/campaigns/:cid/scripts/:id', async (req) => {
-    scripts.remove(ctx(req), p(req).id);
-    return { ok: true };
-  });
-  app.get('/api/campaigns/:cid/scripts/:id/logs', async (req) => scripts.logs(ctx(req), p(req).id));
-  app.post('/api/campaigns/:cid/scripts/:id/run', async (req) => scripts.runCommand(ctx(req), p(req).id, body(req).command, body(req).args));
+  app.get('/api/campaigns/:cid/scripts', inCampaign((ctx) => scripts.list(ctx)));
+  app.post('/api/campaigns/:cid/scripts', inCampaign((ctx, req) => scripts.create(ctx, body(req))));
+  app.get('/api/campaigns/:cid/scripts/:id', inCampaign((ctx, req) => scripts.get(ctx, p(req).id)));
+  app.patch('/api/campaigns/:cid/scripts/:id', inCampaign((ctx, req) => scripts.update(ctx, p(req).id, body(req))));
+  app.delete('/api/campaigns/:cid/scripts/:id', done((ctx, req) => scripts.remove(ctx, p(req).id)));
+  app.get('/api/campaigns/:cid/scripts/:id/logs', inCampaign((ctx, req) => scripts.logs(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/scripts/:id/run', inCampaign((ctx, req) => scripts.runCommand(ctx, p(req).id, body(req).command, body(req).args)));
 
   // ---- live updates -----------------------------------------------------------------------
   // The browser cannot set headers on a WebSocket, so the token arrives as the first message.
   app.get('/api/campaigns/:cid/ws', { websocket: true }, (socket, req) => {
     let stop: (() => void) | null = null;
+    let started = false;
+    const campaignId: string = p(req).cid;
     const timer = setTimeout(() => socket.close(4401, 'No sign-in received'), 5000);
-    socket.on('message', (raw: Buffer) => {
-      if (stop) return;
+    socket.on('message', async (raw: Buffer) => {
+      if (started) return;
+      started = true;
       try {
-        const msg = JSON.parse(raw.toString());
-        const u = auth.userForToken(msg.token);
+        const u = await auth.userForToken(JSON.parse(raw.toString()).token);
         if (!u) throw new HttpError(401, 'Sign in to continue');
-        const campaignId = p(req).cid;
-        engine.ctxForUser(campaignId, u);
+        let role = (await engine.ctxForUser(campaignId, u)).role;
         clearTimeout(timer);
-        const listener = (e: Parameters<typeof viewFor>[0]) => {
+        // Each event is sent under the role the member held when it happened. Sends are chained so
+        // the role lookup after a membership change cannot reorder messages.
+        let chain = Promise.resolve();
+        const listener = (e: StoredEvent) => {
           if (e.campaignId !== campaignId) return;
-          // Roles can change mid-session, so check on every event rather than once at connect.
-          const role = engine.roleOf(campaignId, u.id);
-          if (!role) return socket.close(4403, 'You are no longer in this campaign');
-          const view = viewFor(e, role, u.id);
-          if (view) socket.send(JSON.stringify(view));
+          chain = chain.then(async () => {
+            if (e.type.startsWith('member.')) {
+              const now = await engine.roleOf(campaignId, u.id);
+              if (!now) return socket.close(4403, 'You are no longer in this campaign');
+              role = now;
+            }
+            const view = viewFor(e, role, u.id);
+            if (view) socket.send(JSON.stringify(view));
+          }).catch(() => socket.close(1011, 'Server error'));
         };
         engine.listeners.add(listener);
         stop = () => engine.listeners.delete(listener);
@@ -181,7 +181,7 @@ export async function buildApp(options: AppOptions): Promise<{ app: FastifyInsta
     });
   });
 
-  app.get('/api/health', async () => ({ ok: true }));
+  app.get('/api/health', async () => OK);
 
   if (options.webDir && existsSync(options.webDir)) {
     await app.register(fastifyStatic, { root: options.webDir });
@@ -190,5 +190,5 @@ export async function buildApp(options: AppOptions): Promise<{ app: FastifyInsta
   }
 
   // Not returned bare: a Fastify instance is thenable, and an async function would await it.
-  return { app, engine, scripts };
+  return { app, engine, scripts, db };
 }

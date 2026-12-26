@@ -3,13 +3,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import { buildApp } from '../src/app.js';
+import { testDatabase } from './database.js';
 import { compile, runScript, initSandbox } from '../src/sandbox.js';
 
 let app: FastifyInstance;
+let cleanup = async () => {};
 beforeEach(async () => {
-  ({ app } = await buildApp({ dbPath: ':memory:' }));
+  const db = await testDatabase();
+  cleanup = db.cleanup;
+  ({ app } = await buildApp({ database: db.url }));
 });
-afterEach(() => app.close());
+afterEach(async () => {
+  await app.close();
+  await cleanup();
+});
 
 type Client = { token: string; id: string; call: (method: string, url: string, body?: unknown) => Promise<{ status: number; body: any }> };
 
@@ -144,6 +151,15 @@ describe('maps, tokens and fog', () => {
   });
 });
 
+describe('concurrency', () => {
+  it('does not lose updates when requests arrive together', async () => {
+    const { gm, base, map } = await table();
+    await Promise.all(Array.from({ length: 10 }, (_, i) =>
+      gm.call('POST', `${base}/maps/${map.id}/cells`, { layer: 'walls', cells: [[i, 0]] })));
+    expect((await gm.call('GET', `${base}/maps/${map.id}`)).body.walls).toHaveLength(10);
+  });
+});
+
 describe('dice, chat and combat', () => {
   it('rolls with sheet variables and logs the roll', async () => {
     const { player, base } = await table();
@@ -244,16 +260,16 @@ describe('scripts', () => {
 
   it('gives the sandbox no way out', async () => {
     await initSandbox();
-    const probe = (code: string) => {
+    const probe = async (code: string) => {
       const seen: unknown[] = [];
-      const r = runScript(compile(`command('t', () => log(${code}))`), (_op, a) => void seen.push(a), { kind: 'command', name: 't', payload: { args: [] } });
+      const r = await runScript(compile(`command('t', () => log(${code}))`), (_op, a) => void seen.push(a), { kind: 'command', name: 't', payload: { args: [] } });
       return r.error ?? seen[0];
     };
-    expect(probe('typeof process')).toBe('undefined');
-    expect(probe('typeof require')).toBe('undefined');
-    expect(probe('typeof fetch')).toBe('undefined');
-    expect(probe('typeof __host')).toBe('undefined');
-    expect(probe('typeof globalThis.constructor.constructor("return this")().process')).toBe('undefined');
+    expect(await probe('typeof process')).toBe('undefined');
+    expect(await probe('typeof require')).toBe('undefined');
+    expect(await probe('typeof fetch')).toBe('undefined');
+    expect(await probe('typeof __host')).toBe('undefined');
+    expect(await probe('typeof globalThis.constructor.constructor("return this")().process')).toBe('undefined');
   });
 });
 
