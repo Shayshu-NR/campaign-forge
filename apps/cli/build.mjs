@@ -1,12 +1,14 @@
 // Bundles the command line tool into one file with no dependencies beyond Node itself.
 import { build } from 'esbuild';
 import { chmodSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const here = (p) => new URL(p, import.meta.url);
 const { version } = JSON.parse(readFileSync(here('package.json'), 'utf8'));
 await build({
-  entryPoints: [here('src/main.ts').pathname],
-  outfile: here('dist/campaign-forge.mjs').pathname,
+  // fileURLToPath, not .pathname: on Windows a URL's pathname is "/D:/...", which is not a path.
+  entryPoints: [fileURLToPath(here('src/main.ts'))],
+  outfile: fileURLToPath(here('dist/campaign-forge.mjs')),
   bundle: true, platform: 'node', format: 'esm', target: 'node22',
   banner: { js: '#!/usr/bin/env node' },
   define: {
