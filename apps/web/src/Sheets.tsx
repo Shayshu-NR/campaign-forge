@@ -90,7 +90,7 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly }: 
   );
 }
 
-function Sheet({ entity, snap, base, onGone, onMissing }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void; onMissing?: (name: string) => void }) {
+export function Sheet({ entity, snap, base, onGone, onMissing }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void; onMissing?: (name: string) => void }) {
   const isGm = snap.role === 'gm';
   const canEdit = isGm || entity.ownerId === snap.me.id;
   const [name, setName] = useState(entity.name);

@@ -248,6 +248,16 @@ export async function buildApp(options: AppOptions): Promise<App> {
 
   // ---- live updates -----------------------------------------------------------------------
   // The browser cannot set headers on a WebSocket, so the token arrives as the first message.
+  // Who has the campaign open right now. Kept in memory only: it is not part of the campaign's
+  // history, and with several server processes each one knows only its own connections.
+  const present = new Map<string, Map<{ send(data: string): void }, string>>();
+  const announce = (campaignId: string) => {
+    const sockets = present.get(campaignId);
+    if (!sockets) return;
+    const message = JSON.stringify({ type: 'presence', online: [...new Set(sockets.values())] });
+    for (const s of sockets.keys()) s.send(message);
+  };
+
   app.get('/api/campaigns/:cid/ws', { websocket: true }, (socket, req) => {
     let stop: (() => void) | null = null;
     let started = false;
@@ -279,6 +289,9 @@ export async function buildApp(options: AppOptions): Promise<App> {
         engine.listeners.add(listener);
         stop = () => engine.listeners.delete(listener);
         socket.send(JSON.stringify({ type: 'ready' }));
+        if (!present.has(campaignId)) present.set(campaignId, new Map());
+        present.get(campaignId)!.set(socket, u.id);
+        announce(campaignId);
       } catch {
         socket.close(4401, 'Not allowed');
       }
@@ -286,6 +299,11 @@ export async function buildApp(options: AppOptions): Promise<App> {
     socket.on('close', () => {
       clearTimeout(timer);
       stop?.();
+      const sockets = present.get(campaignId);
+      if (sockets?.delete(socket)) {
+        if (sockets.size) announce(campaignId);
+        else present.delete(campaignId);
+      }
     });
   });
 

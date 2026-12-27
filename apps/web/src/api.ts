@@ -36,6 +36,7 @@ export function useCampaign(id: string) {
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const [lastEvent, setLastEvent] = useState<GameEvent | null>(null);
+  const [online, setOnline] = useState<string[]>([]);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -64,6 +65,7 @@ export function useCampaign(id: string) {
       ws.onopen = () => ws!.send(JSON.stringify({ token: getToken() }));
       ws.onmessage = async (m) => {
         const e = JSON.parse(m.data);
+        if (e.type === 'presence') return setOnline(e.online);
         if (e.type === 'ready') {
           const missed = await api<GameEvent[]>('GET', `/campaigns/${id}/events?after=${seq.current}&limit=500`).catch(() => []);
           if (closed) return;
@@ -79,6 +81,7 @@ export function useCampaign(id: string) {
       };
       ws.onclose = () => {
         setLive(false);
+        setOnline([]);
         if (!closed) retry = setTimeout(connect, 1500);
       };
     };
@@ -90,5 +93,5 @@ export function useCampaign(id: string) {
     };
   }, [id]);
 
-  return { snap, error, live, lastEvent };
+  return { snap, error, live, lastEvent, online };
 }

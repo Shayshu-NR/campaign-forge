@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { GameEvent, Snapshot } from '@campaign-forge/core';
 import { useCampaign } from './api';
 import { Board } from './Board';
@@ -9,6 +10,7 @@ import { Scripts } from './Scripts';
 import { Settings } from './Settings';
 import { Sheets } from './Sheets';
 import { CombatPanel, LogPanel } from './Side';
+import { PartyPanel, SheetDrawer } from './Party';
 
 export interface PanelProps {
   snap: Snapshot;
@@ -16,6 +18,8 @@ export interface PanelProps {
   lastEvent: GameEvent | null;
   /** The part of the address after the tab: which sheet or session is open. */
   sub?: string;
+  /** The ids of the people who have the campaign open right now. */
+  online?: string[];
 }
 
 const TABS = [
@@ -29,10 +33,11 @@ const TABS = [
 ];
 
 export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string; sub?: string; onSignOut: () => void }) {
-  const { snap, error, live, lastEvent } = useCampaign(id);
+  const { snap, error, live, lastEvent, online } = useCampaign(id);
+  const [openSheet, setOpenSheet] = useState<string | null>(null);
   if (error) return <main className="signin"><div className="signin-sheet"><p className="error">{error}</p><a href="#/">Back to your campaigns</a></div></main>;
   if (!snap) return null;
-  const props: PanelProps = { snap, base: `/campaigns/${id}`, lastEvent, sub };
+  const props: PanelProps = { snap, base: `/campaigns/${id}`, lastEvent, sub, online };
   const tabs = TABS.filter((t) => t.roles.includes(snap.role));
   const current = tabs.find((t) => t.id === tab)?.id ?? 'table';
 
@@ -57,7 +62,9 @@ export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string;
       {current === 'table' && (
         <div className="table-layout">
           <Board {...props} />
+          <SheetDrawer {...props} sheetId={openSheet} onClose={() => setOpenSheet(null)} />
           <aside className="side">
+            <PartyPanel {...props} openSheet={openSheet} onOpenSheet={setOpenSheet} />
             <CombatPanel {...props} />
             <LogPanel {...props} />
           </aside>

@@ -6,6 +6,9 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
 - **Live table**: a shared square or hex map with tokens, walls, fog of war, line of sight and
   light, drawing and measuring tools, an initiative tracker, and a dice and chat log, synced to
   everyone as it happens.
+- **The party at a glance**: beside the map, a list of who is playing, who is connected right
+  now, and each character's hit points, armour and level (read from the sheet fields `hp`,
+  `hp_max`, `ac` and `level`). Click a character to read their sheet without leaving the table.
 - **Roles and secrets**: game masters, players and spectators. Hidden tokens, GM-only sheets and
   secret fields are filtered on the server, so they never reach a player's browser.
 - **Sheets for anything**: characters, monsters, items, places and quests are free-form sheets.

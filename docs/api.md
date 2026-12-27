@@ -172,6 +172,10 @@ Event types and payloads are listed in [scripting.md](scripting.md#events). Payl
 filtered for your role. A payload of `{ "id": "…", "removed": true }` means the thing is no
 longer visible to you.
 
+The socket also carries `{ "type": "presence", "online": ["<user id>", …] }` whenever someone
+connects to or leaves the campaign. It lists who has the campaign open right now, has no `seq`,
+and is not part of the campaign's history.
+
 To avoid missing anything: fetch the snapshot, connect, and after `ready` request
 `/events?after=<lastSeq>`. Ignore any event whose `seq` you have already applied.
 

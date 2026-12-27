@@ -475,7 +475,11 @@ describe('live updates', () => {
     const address = await app.listen({ port: 0, host: '127.0.0.1' });
     const ws = new WebSocket(`${address.replace('http', 'ws')}${base}/ws`);
     const messages: any[] = [];
-    ws.on('message', (raw) => messages.push(JSON.parse(raw.toString())));
+    const presence: any[] = [];
+    ws.on('message', (raw) => {
+      const m = JSON.parse(raw.toString());
+      (m.type === 'presence' ? presence : messages).push(m);
+    });
     await new Promise((r) => ws.on('open', r));
     ws.send(JSON.stringify({ token: player.token }));
     await expect.poll(() => messages.length).toBe(1);
@@ -485,5 +489,35 @@ describe('live updates', () => {
     expect(messages[1].payload.entity.name).toBe('Public');
     expect(messages[1].payload.entity.gmData).toBeUndefined();
     ws.close();
+  });
+
+  it('tells everyone at the table who is connected', async () => {
+    const { gm, player, base } = await table();
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    const open = async (token: string) => {
+      const ws = new WebSocket(`${address.replace('http', 'ws')}${base}/ws`);
+      const seen: string[][] = [];
+      ws.on('message', (raw) => {
+        const m = JSON.parse(raw.toString());
+        if (m.type === 'presence') seen.push(m.online);
+      });
+      await new Promise((r) => ws.on('open', r));
+      ws.send(JSON.stringify({ token }));
+      return { ws, last: () => [...(seen[seen.length - 1] ?? [])].sort() };
+    };
+    const ids = async (...who: { call: typeof gm.call }[]) => (await Promise.all(who.map(async (w) => (await w.call('GET', '/api/me')).body.user.id as string))).sort();
+    const a = await open(gm.token);
+    await expect.poll(a.last).toEqual(await ids(gm));
+    const b = await open(player.token);
+    const second = await open(player.token);
+    await expect.poll(a.last).toEqual(await ids(gm, player));
+    await expect.poll(b.last).toEqual(await ids(gm, player));
+    // Two tabs are one person: closing one leaves them at the table.
+    second.ws.close();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(a.last()).toEqual(await ids(gm, player));
+    b.ws.close();
+    await expect.poll(a.last).toEqual(await ids(gm));
+    a.ws.close();
   });
 });
