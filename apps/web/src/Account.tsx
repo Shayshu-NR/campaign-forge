@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
+import { Appearance } from './Theme';
 
 type Row = User & { createdAt: number };
 
@@ -36,6 +37,7 @@ export function Account({ user, onSignOut }: { user: User; onSignOut: () => void
         <button onClick={onSignOut}>Sign out</button>
       </header>
       <main className="settings">
+        <Appearance />
         <section>
           <h2>Change password</h2>
           <form className="stack" onSubmit={change}>

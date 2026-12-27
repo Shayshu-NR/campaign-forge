@@ -11,7 +11,9 @@
   "dependencies": {
     "@campaign-forge/core": "workspace:*",
     "@codemirror/lang-javascript": "^6.2.0",
+    "@fontsource-variable/alegreya": "^6.0.1",
     "@fontsource-variable/bricolage-grotesque": "^5.1.0",
+    "@fontsource-variable/grenze-gotisch": "^6.0.1",
     "@fontsource/atkinson-hyperlegible": "^5.1.0",
     "@uiw/react-codemirror": "^4.23.0",
     "react": "^19.0.0",

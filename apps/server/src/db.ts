@@ -257,6 +257,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX sessions_campaign ON sessions (campaign_id, created_at);
   `,
+  // 8: each person's theme choice and the themes they uploaded
+  `
+  ALTER TABLE users ADD COLUMN themes TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

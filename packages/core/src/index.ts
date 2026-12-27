@@ -6,3 +6,4 @@ export * from './template.js';
 export * from './calendar.js';
 export * from './notes.js';
 export * from './sync.js';
+export * from './theme.js';

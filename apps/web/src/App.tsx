@@ -3,6 +3,7 @@ import type { User } from '@campaign-forge/core';
 import { api, getToken, setToken } from './api';
 import { Account, ResetPassword } from './Account';
 import { Campaign } from './Campaign';
+import { loadAccountTheme } from './Theme';
 
 function useHash() {
   const [hash, setHash] = useState(location.hash);
@@ -41,7 +42,7 @@ export function App() {
 
   useEffect(() => {
     if (!getToken()) return setUser(null);
-    api('GET', '/me').then((r) => setUser(r.user), () => {
+    api('GET', '/me').then((r) => { setUser(r.user); void loadAccountTheme(); }, () => {
       setToken(null);
       setUser(null);
     });
@@ -72,6 +73,7 @@ function SignIn({ onUser }: { onUser: (u: User) => void }) {
     run(async () => {
       const r = await api('POST', `/auth/${mode}`, { username, password });
       setToken(r.token);
+      void loadAccountTheme();
       onUser(r.user);
     });
   };

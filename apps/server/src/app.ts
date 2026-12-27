@@ -112,6 +112,10 @@ export async function buildApp(options: AppOptions): Promise<App> {
     return OK;
   });
   app.get('/api/me', async (req) => ({ user: await user(req) }));
+  app.get('/api/me/themes', async (req) => auth.themes((await user(req)).id));
+  app.post('/api/me/themes', async (req) => auth.uploadTheme((await user(req)).id, req.body));
+  app.put('/api/me/themes/active', async (req) => auth.chooseTheme((await user(req)).id, body(req).id));
+  app.delete('/api/me/themes/:id', async (req) => auth.removeTheme((await user(req)).id, p(req).id));
   app.get('/api/tokens', async (req) => auth.listApiTokens((await user(req)).id));
   app.post('/api/tokens', async (req) => auth.issue((await user(req)).id, 'api', str(body(req).label, 'label', 80)));
   app.delete('/api/tokens/:id', async (req) => (await auth.revokeApiToken((await user(req)).id, p(req).id), OK));

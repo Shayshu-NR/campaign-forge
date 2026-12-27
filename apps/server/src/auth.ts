@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import type { User } from '@campaign-forge/core';
+import { DEFAULT_THEME, MAX_UPLOADED_THEMES, parseTheme, readThemeState, themeById, type Theme, type ThemeState, type User } from '@campaign-forge/core';
 import type { Db } from './db.js';
 import { HttpError, newId, str } from './util.js';
 
@@ -166,6 +166,49 @@ export class Auth {
     const row = await this.db.get<{ id: string; username: string; is_admin: number }>(
       'SELECT u.id, u.username, u.is_admin FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?', [sha(token)]);
     return row ? toUser(row) : null;
+  }
+
+  // ---- appearance ---------------------------------------------------------------------------
+
+  async themes(userId: string): Promise<ThemeState> {
+    const row = await this.db.get<{ themes: string }>('SELECT themes FROM users WHERE id = ?', [userId]);
+    let stored: unknown = null;
+    try {
+      stored = JSON.parse(row?.themes || 'null');
+    } catch { /* treated as no choice made */ }
+    return readThemeState(stored);
+  }
+
+  private async saveThemes(userId: string, state: ThemeState): Promise<ThemeState> {
+    await this.db.run('UPDATE users SET themes = ? WHERE id = ?', [JSON.stringify(state), userId]);
+    return state;
+  }
+
+  /** Switches to a built-in theme or one this person uploaded. */
+  async chooseTheme(userId: string, id: unknown): Promise<ThemeState> {
+    const state = await this.themes(userId);
+    if (typeof id !== 'string' || themeById(state, id).id !== id) throw new HttpError(400, 'There is no theme with that id');
+    return this.saveThemes(userId, { ...state, active: id });
+  }
+
+  /** Stores an uploaded theme and switches to it. A theme with the same name replaces the old one. */
+  async uploadTheme(userId: string, file: unknown): Promise<ThemeState> {
+    let theme: Theme;
+    try {
+      theme = parseTheme(file);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+    const state = await this.themes(userId);
+    const uploaded = [...state.uploaded.filter((t) => t.id !== theme.id), theme];
+    if (uploaded.length > MAX_UPLOADED_THEMES) throw new HttpError(400, `You can keep ${MAX_UPLOADED_THEMES} uploaded themes. Delete one first.`);
+    return this.saveThemes(userId, { active: theme.id, uploaded });
+  }
+
+  async removeTheme(userId: string, id: string): Promise<ThemeState> {
+    const state = await this.themes(userId);
+    if (!state.uploaded.some((t) => t.id === id)) throw new HttpError(404, 'Theme not found');
+    return this.saveThemes(userId, { active: state.active === id ? DEFAULT_THEME.id : state.active, uploaded: state.uploaded.filter((t) => t.id !== id) });
   }
 
   async revoke(token: string) {

@@ -30,6 +30,7 @@ unless noted. "GM" means a game master of the campaign; "admin" means a server a
 | `POST /auth/reset` | `{ token, password }`, with the token from a reset link | Anyone |
 | `GET /me` | The current user | Signed in |
 | `GET /tokens`, `POST /tokens`, `DELETE /tokens/:id` | List, create (`{ label }`), revoke API keys | Signed in |
+| `GET /me/themes`, `POST /me/themes`, `PUT /me/themes/active`, `DELETE /me/themes/:id` | Your theme choice and uploaded themes. See [themes](themes.md). | Signed in |
 | `GET /admin/users` | Everyone with an account | Admin |
 | `PATCH /admin/users/:id` | `{ isAdmin }` | Admin |
 | `POST /admin/users/:id/reset` | → `{ token, expiresAt }`: a reset link, good for 24 hours, at `/#/reset/<token>` | Admin |

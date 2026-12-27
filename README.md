@@ -20,6 +20,8 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   and replay any session from the event log. An in-game calendar with your own months.
 - **Undo, replay and simulation**: step back through changes, watch what happened, and play a
   fight a hundred times against your scripts before you run it.
+- **Themes**: light, dark and medieval, or upload your own as a small JSON file of colours and
+  fonts. Each person chooses for themselves. See [docs/themes.md](docs/themes.md).
 - **Open at every edge**: an HTTP and WebSocket API with personal keys, signed outgoing
   webhooks, and a command line tool that keeps a campaign as a folder of files you can put in
   Git.
@@ -111,7 +113,7 @@ run `pnpm --filter @campaign-forge/server test:postgres`.
 | `sdk/campaign-forge.d.ts` | Types for the script API, for writing scripts in your own editor |
 | `examples/scripts` | Example scripts, type-checked and loaded by the test suite |
 | `packs` | Compendium packs that ship with the server; `tools/build-srd-pack.mjs` rebuilds the SRD pack |
-| `docs` | [Architecture](docs/architecture.md), [scripting](docs/scripting.md), [API](docs/api.md), [command line](docs/cli.md) |
+| `docs` | [Architecture](docs/architecture.md), [scripting](docs/scripting.md), [API](docs/api.md), [command line](docs/cli.md), [themes](docs/themes.md) |
 
 ## Status
 

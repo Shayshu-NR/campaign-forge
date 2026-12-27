@@ -5,6 +5,7 @@ import type { ScriptInfo, ScriptLog } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
+import { useTheme } from './Theme';
 
 const STARTER = `// Scripts react to what happens at the table.
 // Full API reference: docs/scripting.md
@@ -28,6 +29,7 @@ function Editor({ script, base, lastEvent, isGm, onChange, onGone }: { script: S
   const [source, setSource] = useState(script.source);
   const [logs, setLogs] = useState<ScriptLog[]>([]);
   const [args, setArgs] = useState('');
+  const scheme = useTheme().scheme;
   const [note, setNote] = useState('');
   const { error, busy, run } = useAction();
   const review = (status: 'approved' | 'rejected') => run(async () => onChange(await api('POST', `${url}/review`, { status, note })));
@@ -78,7 +80,7 @@ function Editor({ script, base, lastEvent, isGm, onChange, onGone }: { script: S
       ))}
       {script.error && <pre className="error script-error" role="alert">This script is not running. {script.error}</pre>}
       <div className="editor">
-        <CodeMirror value={source} onChange={setSource} extensions={extensions} height="100%" basicSetup={{ foldGutter: false }} />
+        <CodeMirror value={source} onChange={setSource} extensions={extensions} theme={scheme} height="100%" basicSetup={{ foldGutter: false }} />
       </div>
       <div className="script-meta">
         <div>
