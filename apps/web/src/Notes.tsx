@@ -1,8 +1,32 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { backlinks, parseNotes, resolveLink, type Entity, type Inline } from '@campaign-forge/core';
+import { api, uploadImage } from './api';
+import { backlinks, parseNotes, resolveLink, type Encounter, type Entity, type Inline } from '@campaign-forge/core';
 import { useAction } from './App';
 
-interface LinkContext { entities: Entity[]; campaignId: string; onMissing?: (name: string) => void }
+interface LinkContext { entities: Entity[]; campaignId: string; onMissing?: (name: string) => void; canRun?: boolean }
+
+/** The monsters of a fight, as listed in a page, with a button that brings them onto the map. */
+function EncounterCard({ found, ...ctx }: { found: Encounter } & LinkContext) {
+  const [said, setSaid] = useState('');
+  const { run, busy, error } = useAction();
+  const start = () => run(async () => {
+    const done = await api<{ created: unknown[]; missing: string[] }>('POST', `/campaigns/${ctx.campaignId}/encounter`, found);
+    setSaid(`${done.created.length} on the map and in the initiative order.${done.missing.length ? ` No sheet called ${done.missing.join(', ')}.` : ''} Open Table to run the fight.`);
+  });
+  return (
+    <div className="encounter">
+      <ul>
+        {found.monsters.map((m, i) => {
+          const sheet = resolveLink(ctx.entities, m.name);
+          return <li key={i}><span className="count">{m.count} ×</span> {sheet ? <a className="wiki" href={`#/c/${ctx.campaignId}/sheets/${sheet.id}`}>{m.name}</a> : <span className="wiki missing" title="There is no sheet with this name">{m.name}</span>}</li>;
+        })}
+      </ul>
+      {ctx.canRun && <button type="button" onClick={start} disabled={busy || !found.monsters.length}>Bring them onto the map</button>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {said && <p className="muted" role="status">{said}</p>}
+    </div>
+  );
+}
 
 function inline(parts: Inline[], ctx: LinkContext): ReactNode[] {
   return parts.map((p, i) => {
@@ -11,6 +35,7 @@ function inline(parts: Inline[], ctx: LinkContext): ReactNode[] {
       case 'strong-italic': return <strong key={i}><em>{p.text}</em></strong>;
       case 'italic': return <em key={i}>{p.text}</em>;
       case 'code': return <code key={i}>{p.text}</code>;
+      case 'image': return <a key={i} className="note-picture" href={p.src} target="_blank" rel="noreferrer noopener" title="Open the picture at full size"><img src={p.src} alt={p.alt} loading="lazy" /></a>;
       case 'url': return <a key={i} href={p.href} target="_blank" rel="noreferrer noopener">{p.text}</a>;
       case 'wiki': {
         const target = resolveLink(ctx.entities, p.target);
@@ -45,6 +70,8 @@ export function NotesView({ body, ...ctx }: { body: string } & LinkContext) {
         }
         if (b.type === 'quote') return <blockquote key={i}>{inline(b.inline, ctx)}</blockquote>;
         if (b.type === 'rule') return <hr key={i} />;
+        if (b.type === 'code') return <pre key={i}><code>{b.text}</code></pre>;
+        if (b.type === 'encounter') return <EncounterCard key={i} found={{ monsters: b.monsters, at: b.at }} {...ctx} />;
         return <p key={i}>{inline(b.inline, ctx)}</p>;
       })}
     </div>
@@ -87,6 +114,11 @@ export function Notes({ body, canEdit, onSave, empty, label = 'notes', ...ctx }:
       <div className="stack">
         <textarea className="notes-edit" rows={Math.min(24, Math.max(8, draft.split('\n').length + 2))} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={`Edit ${label}`} autoFocus />
         <p className="muted">Link to a sheet with [[its name]]. Also: # heading, **bold**, *italic*, `code`, - lists, &gt; quotes.</p>
+        <div className="row">
+          <label className="file-button">Add a picture<input type="file" accept="image/png,image/jpeg,image/gif,image/webp"
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) run(async () => { const url = await uploadImage(`/campaigns/${ctx.campaignId}`, f); setDraft((d) => `${(d ?? '').replace(/\s*$/, '')}\n\n![${f.name.replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${url})\n`); }); }} /></label>
+          <span className="muted">Pictures are uploaded to this campaign, up to 8 MB each.</span>
+        </div>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row">
           <button type="button" className="primary" disabled={busy} onClick={() => run(() => onSave(draft)).then((ok) => ok && setDraft(null))}>Save {label}</button>

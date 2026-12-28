@@ -99,6 +99,23 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
 
   const type = map?.gridType ?? 'square';
   const size = useMemo(() => boardSize(type, map?.cols ?? 1, map?.rows ?? 1), [type, map?.cols, map?.rows]);
+  // Seen from an angle, the square grid is drawn as diamonds: each cell twice as wide as it is tall.
+  const iso = map?.view === 'iso' && type === 'square';
+  const screen = iso ? { width: size.width + size.height, height: (size.width + size.height) / 2 } : size;
+  const ground = iso ? `matrix(1 0.5 -1 0.5 ${size.height} 0)` : undefined;
+  const project = (p: { px: number; py: number }) => iso ? { px: p.px - p.py + size.height, py: (p.px + p.py) / 2 } : p;
+  const scroller = useRef<HTMLDivElement>(null);
+  /** Zoom so the whole map is on screen. */
+  const fit = () => {
+    const box = scroller.current?.getBoundingClientRect();
+    if (!box) return;
+    setZoom(Math.max(8, Math.min(96, Math.floor(Math.min((box.width - 48) / screen.width, (box.height - 48) / screen.height) / (iso ? 0.7 : 1)))));
+  };
+  // A big map opens fitted to the screen; a small one keeps the usual zoom.
+  useEffect(() => {
+    const box = scroller.current?.getBoundingClientRect();
+    if (box && (screen.width * 40 > box.width * 1.5 || screen.height * 40 > box.height * 1.5)) fit(); else setZoom(40);
+  }, [map?.id, iso]);
   const cellsPath = (keys: Iterable<string>) => {
     let d = '';
     for (const k of keys) {
@@ -134,7 +151,9 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   const owns = (t: Token) => isGm || (!!t.entityId && snap.entities.find((e) => e.id === t.entityId)?.ownerId === snap.me.id);
   const pointAt = (e: PointerEvent) => {
     const r = svg.current!.getBoundingClientRect();
-    return { px: ((e.clientX - r.left) / r.width) * size.width, py: ((e.clientY - r.top) / r.height) * size.height };
+    const sx = ((e.clientX - r.left) / r.width) * screen.width, sy = ((e.clientY - r.top) / r.height) * screen.height;
+    // On an angled map the click is turned back into a place on the flat grid.
+    return iso ? { px: sy + (sx - size.height) / 2, py: sy - (sx - size.height) / 2 } : { px: sx, py: sy };
   };
   const cellOf = (e: PointerEvent) => {
     const { px, py } = pointAt(e);
@@ -289,8 +308,9 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
         )}
         <span className="spacer" />
         {isGm && !readOnly && <UndoRedo base={base} seq={lastEvent?.seq ?? 0} />}
-        <button onClick={() => setZoom(Math.max(16, zoom - 8))} aria-label="Zoom out">−</button>
-        <button onClick={() => setZoom(Math.min(96, zoom + 8))} aria-label="Zoom in">+</button>
+        <button onClick={() => setZoom(Math.max(8, zoom - (zoom <= 16 ? 4 : 8)))} aria-label="Zoom out">−</button>
+        <button onClick={() => setZoom(Math.min(96, zoom + (zoom < 16 ? 4 : 8)))} aria-label="Zoom in">+</button>
+        <button onClick={fit} title="Show the whole map">Fit</button>
       </div>
       {error && <p className="error board-error" role="alert">{error}</p>}
       {aiming && (
@@ -299,8 +319,8 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
           <button type="button" onClick={() => setAim(null)}>Cancel</button>
         </p>
       )}
-      <div className="board-scroll">
-        <svg ref={svg} className={`board tool-${tool}`} viewBox={`0 0 ${size.width} ${size.height}`} width={size.width * zoom} height={size.height * zoom}
+      <div className="board-scroll" ref={scroller}>
+        <svg ref={svg} className={`board tool-${tool}`} viewBox={`0 0 ${screen.width} ${screen.height}`} width={screen.width * zoom * (iso ? 0.7 : 1)} height={screen.height * zoom * (iso ? 0.7 : 1)}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => paint && onUp()}>
           <defs>
             <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">
@@ -316,10 +336,12 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
             ))}
             {tokens.filter((t) => t.imageUrl).map((t) => <clipPath key={t.id} id={`clip-${t.id}`}><circle r={(t.size / 2) * 0.82} /></clipPath>)}
           </defs>
-          <rect width={size.width} height={size.height} className="board-bg" />
-          {map.backgroundUrl && <image href={map.backgroundUrl} width={size.width} height={size.height} preserveAspectRatio="none" />}
+          {/* A picture drawn at an angle lies flat on the screen; the grid is tilted to match it. */}
+          {iso ? <path d={`M${size.height} 0L${screen.width} ${size.width / 2}L${size.width} ${screen.height}L0 ${size.height / 2}Z`} className="board-bg" /> : <rect width={size.width} height={size.height} className="board-bg" />}
+          {map.backgroundUrl && <image href={map.backgroundUrl} width={screen.width} height={screen.height} preserveAspectRatio="none" />}
+          <g transform={ground}>
           {[...tileCells].map(([id, cells]) => <path key={id} d={cellsPath(cells)} className="tile" fill={tilesById.get(id)!.imageUrl ? `url(#tile-${id})` : tilesById.get(id)!.color} />)}
-          {type === 'hex' ? <path d={hexGrid} className="grid-line" /> : <rect width={size.width} height={size.height} fill="url(#grid)" />}
+          {map.gridShown !== false && (type === 'hex' ? <path d={hexGrid} className="grid-line" /> : <rect width={size.width} height={size.height} fill="url(#grid)" />)}
           <path d={cellsPath(map.walls)} className="walls" />
           {map.drawings.map((d) => <Shape key={d.id} d={d} onClick={tool === 'erase' && canErase(d) ? () => run(() => api('DELETE', `${base}/maps/${map.id}/drawings/${d.id}`)) : undefined} />)}
           {sketch && <Shape d={{ kind: shape, points: sketch, color }} />}
@@ -337,11 +359,13 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
               </g>
             );
           })}
-          {tokens.map((t) => {
+          </g>
+          {/* On an angled map the nearer token is drawn over the one behind it. */}
+          {(iso ? [...tokens].sort((a, b) => a.x + a.y - b.x - b.y) : tokens).map((t) => {
             const r = t.size / 2;
-            const c = type === 'hex' ? cellCenter('hex', t.x, t.y) : { px: t.x + r, py: t.y + r };
+            const c = type === 'hex' ? cellCenter('hex', t.x, t.y) : project({ px: t.x + r, py: t.y + r });
             return (
-              <TokenPiece key={t.id} token={t} at={c} showLight={isGm}
+              <TokenPiece key={t.id} token={t} at={c} showLight={isGm && !iso} standing={iso}
                 className={`token ${t.hidden ? 'hidden' : ''} ${selected === t.id ? 'selected' : ''} ${owns(t) && tool === 'move' ? 'mine' : ''}`}
                 onPointerDown={(e) => {
                   if (tool !== 'move') return;
@@ -354,6 +378,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
                 }} />
             );
           })}
+          <g transform={ground}>
           {/* While a token is dragged it stays put and a marker shows where it will go; it walks there once the move is accepted. */}
           {drag?.moved && (() => {
             const t = tokens.find((x) => x.id === drag.id);
@@ -386,6 +411,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
               </text>
             </g>
           )}
+          </g>
         </svg>
       </div>
       {!isGm && !readOnly && canWrite && sel && owns(sel) && (
@@ -533,11 +559,13 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }:
   const [fogEnabled, setFog] = useState(map?.fogEnabled ?? false);
   const [vision, setVision] = useState(map?.vision ?? false);
   const [dark, setDark] = useState(map?.dark ?? false);
+  const [gridShown, setGridShown] = useState(map?.gridShown ?? true);
+  const [view, setView] = useState<GridMap['view']>(map?.view ?? 'flat');
   const [ambience, setAmbience] = useState(map?.ambienceTrackId ?? '');
   const [nested, setNested] = useState(false);
   const [saved, setSaved] = useState(false);
   const { error, busy, run } = useAction();
-  const fields = { name, cols, rows, gridType, cellUnits, unitName, backgroundUrl: backgroundUrl || null, fogEnabled, vision, dark, ambienceTrackId: tracks.some((t) => t.id === ambience) ? ambience : null };
+  const fields = { name, cols, rows, gridType, cellUnits, unitName, backgroundUrl: backgroundUrl || null, fogEnabled, vision, dark, gridShown, view: gridType === 'square' ? view : 'flat', ambienceTrackId: tracks.some((t) => t.id === ambience) ? ambience : null };
   return (
     <form className="stack new-map" onSubmit={(e) => {
       e.preventDefault();
@@ -555,11 +583,13 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }:
         <label>Columns<input type="number" min={1} max={200} value={cols} onChange={(e) => setCols(Number(e.target.value))} /></label>
         <label>Rows<input type="number" min={1} max={200} value={rows} onChange={(e) => setRows(Number(e.target.value))} /></label>
         <label>Grid<select value={gridType} onChange={(e) => setGridType(e.target.value as GridMap['gridType'])}><option value="square">Squares</option><option value="hex">Hexes</option></select></label>
+        <label>Seen from<select value={view} disabled={gridType !== 'square'} onChange={(e) => setView(e.target.value as GridMap['view'])}><option value="flat">Straight above</option><option value="iso">An angle (isometric)</option></select></label>
       </div>
       <div className="row">
         <label>One cell is<input type="number" min={0.1} step="any" value={cellUnits} onChange={(e) => setCellUnits(Number(e.target.value))} /></label>
         <label>Unit<input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="ft" /></label>
       </div>
+      <label className="check"><input type="checkbox" checked={gridShown} onChange={(e) => setGridShown(e.target.checked)} />Draw the grid's lines over the map</label>
       <h3>Background and sound</h3>
       <label>Background image address (optional)<input value={backgroundUrl} onChange={(e) => setBackgroundUrl(e.target.value)} placeholder="https://…" /></label>
       <div className="row"><UploadButton base={base} label="Upload a background" onUrl={setBackgroundUrl} /></div>

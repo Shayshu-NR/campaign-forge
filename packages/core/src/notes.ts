@@ -24,10 +24,33 @@ export function backlinks(entities: Entity[], entity: Entity): Entity[] {
   return entities.filter((e) => e.id !== entity.id && wikiLinks(e.body ?? '').some((l) => key(l.target) === key(entity.name)));
 }
 
-export type Inline = { type: 'text' | 'bold' | 'italic' | 'strong-italic' | 'code'; text: string } | { type: 'wiki'; target: string; text: string } | { type: 'url'; href: string; text: string };
-export type Block = { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; inline: Inline[] } | { type: 'table'; head: Inline[][]; rows: Inline[][][] } | { type: 'paragraph'; inline: Inline[] } | { type: 'list'; ordered: boolean; items: Inline[][] } | { type: 'quote'; inline: Inline[] } | { type: 'rule' };
+export type Inline = { type: 'text' | 'bold' | 'italic' | 'strong-italic' | 'code'; text: string } | { type: 'wiki'; target: string; text: string } | { type: 'url'; href: string; text: string } | { type: 'image'; src: string; alt: string };
+export type Block = { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; inline: Inline[] } | { type: 'table'; head: Inline[][]; rows: Inline[][][] } | { type: 'paragraph'; inline: Inline[] } | { type: 'list'; ordered: boolean; items: Inline[][] } | { type: 'quote'; inline: Inline[] } | { type: 'rule' }
+  | { type: 'code'; text: string } | ({ type: 'encounter' } & Encounter);
 
-const INLINE = /\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|\*\*\*([^*]+)\*\*\*|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')\]]+)/g;
+/** Monsters to bring onto a map, as written in a page. */
+export interface Encounter { monsters: { name: string; count: number }[]; at?: { x: number; y: number } }
+export const MAX_ENCOUNTER = 60;
+
+/**
+ * Reads the lines of an encounter: "3 Skeleton" or "3 x Skeleton" for three of a sheet, a bare
+ * name for one, and "at 12, 8" for the cell they gather around.
+ */
+export function parseEncounter(lines: string[]): Encounter {
+  const found: Encounter = { monsters: [] };
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    const at = /^at\s+(\d+)\s*,\s*(\d+)$/i.exec(line);
+    if (at) { found.at = { x: Number(at[1]), y: Number(at[2]) }; continue; }
+    const many = /^(\d+)\s*(?:[x×]\s+|\s)\s*(.+)$/i.exec(line);
+    const name = (many ? many[2]! : line).replace(/^\[\[|\]\]$/g, '').trim();
+    if (name) found.monsters.push({ name, count: many ? Math.max(1, Math.min(MAX_ENCOUNTER, Number(many[1]))) : 1 });
+  }
+  return found;
+}
+
+const INLINE = /\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|\*\*\*([^*]+)\*\*\*|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')\]]+)|!\[([^\]]*)\]\((\/api\/assets\/[0-9a-f]{32})\)/g;
 
 export function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
@@ -40,6 +63,8 @@ export function parseInline(text: string): Inline[] {
     else if (m[5] !== undefined) out.push({ type: 'italic', text: m[5] });
     else if (m[6] !== undefined) out.push({ type: 'code', text: m[6] });
     else if (m[7] !== undefined) out.push({ type: 'url', href: m[8]!, text: m[7] });
+    // Only pictures uploaded to this server: notes never make a reader's browser fetch from elsewhere.
+    else if (m[11] !== undefined) out.push({ type: 'image', src: m[11], alt: m[10] ?? '' });
     else {
       // A full stop or comma right after an address belongs to the sentence, not the address.
       const href = m[9]!.replace(/[.,;:!?]+$/, '');
@@ -72,6 +97,16 @@ export function parseNotes(body: string): Block[] {
   const lines = body.replace(/\r\n?/g, '\n').split('\n');
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n]!.trim();
+    // A fenced block is kept as written. One marked "encounter" lists monsters to bring onto the map.
+    const fence = /^```\s*([a-z]*)\s*$/i.exec(line);
+    if (fence) {
+      flush(); open = false;
+      const inside: string[] = [];
+      for (n++; n < lines.length && !/^```\s*$/.test(lines[n]!.trim()); n++) inside.push(lines[n]!);
+      if (fence[1]!.toLowerCase() === 'encounter') blocks.push({ type: 'encounter', ...parseEncounter(inside) });
+      else if (inside.some((l) => l.trim())) blocks.push({ type: 'code', text: inside.join('\n') });
+      continue;
+    }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     const item = /^([-*]|\d+[.)])\s+(.*)$/.exec(line);
     const last = blocks[blocks.length - 1];

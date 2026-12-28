@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Combat, GameEvent } from '@campaign-forge/core';
+import { conditionsOf, type Combat, type GameEvent } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
@@ -58,6 +58,7 @@ export function CombatPanel({ snap, base }: PanelProps) {
     setSetup(snap.tokens.filter((t) => t.mapId === mapId).map((t) => ({ name: t.label, initiative: 10, tokenId: t.id, entityId: t.entityId, hidden: t.hidden })));
   };
   const [hitting, setHitting] = useState<string | null>(null);
+  const [rollAll, setRollAll] = useState(true);
   const current = combat.combatants.find((c) => c.id === combat.currentId);
   const myTurn = !!current?.entityId && snap.entities.find((e) => e.id === current.entityId)?.ownerId === snap.me.id;
 
@@ -81,11 +82,12 @@ export function CombatPanel({ snap, base }: PanelProps) {
           <div className="row">
             {(isGm || myTurn) && <button className="primary" onClick={() => run(() => api('POST', `${base}/combat/next`))}>{isGm ? 'Next turn' : 'End my turn'}</button>}
             {isGm && <button onClick={() => run(() => api('POST', `${base}/combat/end`))}>End combat</button>}
+            {isGm && snap.entities.some((e) => e.gmData?.copyOf) && <button title="Ends the fight and takes away the monsters an encounter brought in" onClick={() => run(() => api('DELETE', `${base}/encounter`))}>End and remove the monsters</button>}
           </div>
           {isGm && <Simulation base={base} />}
         </>
       ) : setup ? (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); run(() => api('POST', `${base}/combat/start`, { combatants: setup })).then((ok) => ok && setSetup(null)); }}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); run(() => api('POST', `${base}/combat/start`, { combatants: setup, roll: rollAll })).then((ok) => ok && setSetup(null)); }}>
           {setup.map((c, i) => (
             <div className="row" key={i}>
               <input className="grow" value={c.name} aria-label="Name" onChange={(e) => setSetup(setup.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
@@ -97,6 +99,7 @@ export function CombatPanel({ snap, base }: PanelProps) {
           <div className="row">
             <button type="button" onClick={() => setSetup([...setup, { name: '', initiative: 10, tokenId: null, entityId: null, hidden: false }])}>Add combatant</button>
             <button className="primary" disabled={!setup.length}>Start combat</button>
+            <label className="check" title="Each combatant with a sheet rolls a d20 and adds the sheet's initiative. The others keep the number typed here."><input type="checkbox" checked={rollAll} onChange={(e) => setRollAll(e.target.checked)} />Roll initiative</label>
             <button type="button" onClick={() => setSetup(null)}>Cancel</button>
           </div>
         </form>
@@ -130,6 +133,7 @@ function Fighter({ c, current, snap, base, open, onToggle }: { c: Combat['combat
       <span className="init">{c.initiative}</span>
       <span className="fighter-name">{c.name}</span>
       {c.hidden && <span className="tag">hidden</span>}
+      {conditionsOf(sheet?.data).map((x) => <span key={x} className="tag condition">{x}</span>)}
       {hp !== null && (
         <span className="fighter-hp" title={max !== null ? `${hp} of ${max} hit points` : `${hp} hit points`}>
           {hp}{max !== null && <span className="muted"> / {max}</span>}{temp ? <span className="muted"> +{temp}</span> : null}

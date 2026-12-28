@@ -4,9 +4,13 @@
  * the hit points is the campaign's choice, because the app does not assume a rule system.
  */
 
-/** The sheet fields that hold hit points. `tempHp` may be empty for systems without temporary hit points. */
-export interface CombatRules { hp: string; hpMax: string; tempHp: string }
-export const DEFAULT_COMBAT_RULES: CombatRules = { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp' };
+/**
+ * The sheet fields a fight reads. All but `hp` may be empty, for systems without them: `armor` is
+ * the number an attack roll has to reach, and `initiative` is what a sheet adds to its roll for
+ * a place in the order.
+ */
+export interface CombatRules { hp: string; hpMax: string; tempHp: string; armor: string; initiative: string }
+export const DEFAULT_COMBAT_RULES: CombatRules = { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' };
 
 const FIELD = /^[A-Za-z_][\w]{0,39}$/;
 
@@ -21,7 +25,10 @@ export function parseCombatRules(input: unknown, before: CombatRules = DEFAULT_C
     if (!FIELD.test(name)) throw new Error(`The field for ${label} must be a field name such as "${DEFAULT_COMBAT_RULES[key]}": letters, digits and underscores`);
     return name;
   };
-  const rules = { hp: field('hp', 'hit points', false), hpMax: field('hpMax', 'maximum hit points', true), tempHp: field('tempHp', 'temporary hit points', true) };
+  const rules = {
+    hp: field('hp', 'hit points', false), hpMax: field('hpMax', 'maximum hit points', true), tempHp: field('tempHp', 'temporary hit points', true),
+    armor: field('armor', 'armour', true), initiative: field('initiative', 'initiative', true),
+  };
   const used = [rules.hp, rules.hpMax, rules.tempHp].filter(Boolean);
   if (new Set(used).size !== used.length) throw new Error('Hit points, their maximum and temporary hit points must be three different fields');
   return rules;
@@ -30,6 +37,14 @@ export function parseCombatRules(input: unknown, before: CombatRules = DEFAULT_C
 /** Something a sheet carries: another sheet, and whether it is in use. Kept in the sheet's `items` field. */
 export interface HeldItem { id: string; equipped: boolean }
 export const MAX_ITEMS = 60;
+
+/** The conditions a sheet is under ("prone", "poisoned"), kept in its `conditions` field. */
+export const MAX_CONDITIONS = 20;
+export function conditionsOf(data: Record<string, unknown> | undefined): string[] {
+  const list = data?.conditions;
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.filter((c): c is string => typeof c === 'string' && !!c.trim()).map((c) => c.trim().slice(0, 40)))].slice(0, MAX_CONDITIONS);
+}
 
 export function itemsOf(data: Record<string, unknown> | undefined): HeldItem[] {
   const list = data?.items;

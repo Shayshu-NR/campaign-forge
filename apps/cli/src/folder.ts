@@ -148,7 +148,7 @@ export function fromFiles(files: Files, base: SyncDoc): SyncDoc {
     const id = unique(idFor(path, map.id), path);
     doc.maps.push({
       name: stem(path), parentId: null, cols: 24, rows: 16, gridType: 'square', cellUnits: 5, unitName: 'ft', backgroundUrl: null,
-      fogEnabled: false, vision: false, dark: false, walls: [], revealed: [], drawings: [], tiles: {}, areas: [], ...map, id,
+      fogEnabled: false, vision: false, dark: false, gridShown: true, view: 'flat', walls: [], revealed: [], drawings: [], tiles: {}, areas: [], ...map, id,
     } as SyncDoc['maps'][number]);
     if (!Array.isArray(tokens)) problems.push(`${path}: "tokens" must be a list`);
     else tokens.forEach((t: any, i: number) => doc.tokens.push({

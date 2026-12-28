@@ -23,8 +23,10 @@ function SpriteImage({ sprite, flip, size, playing }: { sprite: Sprite; flip: bo
  * A token on the map. When its place changes it travels there in its own style instead of
  * jumping, showing its walking picture for that direction if it has one.
  */
-export function TokenPiece({ token, at, className, showLight, onPointerDown }: {
-  token: Token; at: Point; className: string; showLight: boolean; onPointerDown: (e: PointerEvent) => void;
+export function TokenPiece({ token, at, className, showLight, standing = false, onPointerDown }: {
+  token: Token; at: Point; className: string; showLight: boolean;
+  /** On a map seen from an angle the token stands on its cell instead of lying in it. */
+  standing?: boolean; onPointerDown: (e: PointerEvent) => void;
 }) {
   const [frame, setFrame] = useState({ ...at, lift: 0, opacity: 1, scale: 1 });
   const [moving, setMoving] = useState<Direction | null>(null);
@@ -71,7 +73,8 @@ export function TokenPiece({ token, at, className, showLight, onPointerDown }: {
   return (
     <g transform={`translate(${frame.px} ${frame.py - frame.lift})`} opacity={frame.opacity} className={`${className} ${moving ? 'moving' : ''} ${picture ? 'sprited' : ''}`} onPointerDown={onPointerDown}>
       {token.light > 0 && showLight && <circle r={token.light + 0.5} className="light-ring" />}
-      <g transform={frame.scale === 1 ? undefined : `scale(${frame.scale})`}>
+      {standing && <ellipse rx={r * 0.9} ry={r * 0.45} className="token-foot" style={{ color: token.color }} />}
+      <g transform={`translate(0 ${standing ? -r * 0.78 : 0})${frame.scale === 1 ? '' : ` scale(${frame.scale})`}`}>
         {picture ? (
           <>
             {/* The ring keeps selection and ownership visible under a picture that has no outline of its own. */}
@@ -89,7 +92,7 @@ export function TokenPiece({ token, at, className, showLight, onPointerDown }: {
           </>
         )}
       </g>
-      <text className="token-name" y={r + 0.32} fontSize="0.3">{token.label}</text>
+      <text className="token-name" y={standing ? r * 0.45 + 0.34 : r + 0.32} fontSize="0.3">{token.label}</text>
     </g>
   );
 }

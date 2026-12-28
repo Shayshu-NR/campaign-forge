@@ -66,7 +66,7 @@ function hall() {
   const label = (x: number, y: number, text: string) => ({ kind: 'text', points: [x, y], color: '#ffd166', text });
   return {
     id: 'hall', name: 'The training hall', cols: COLS, rows: ROWS, gridType: 'square', cellUnits: 5, unitName: 'ft',
-    backgroundUrl: null, fogEnabled: true, vision: false, dark: false, ambienceTrackId: 'track-hall',
+    backgroundUrl: null, fogEnabled: true, vision: false, dark: false, gridShown: true, view: 'flat', ambienceTrackId: 'track-hall',
     revealed, walls: [], tiles,
     drawings: [
       label(1.2, 1.7, 'Drag Pip onto each numbered square, in order'),

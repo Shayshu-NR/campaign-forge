@@ -38,7 +38,7 @@ describe('where a track is', () => {
 
 describe('audio events', () => {
   const base: Snapshot = {
-    campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp' }, time: 0, audio: SILENCE },
+    campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' }, time: 0, audio: SILENCE },
     role: 'player', me: { id: 'u', username: 'u' }, members: [], entities: [], templates: [], sessions: [], tracks: [], animations: [], tiles: [], maps: [], tokens: [],
     combat: EMPTY_COMBAT, log: [], lastSeq: 0,
   };

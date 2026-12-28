@@ -16,6 +16,8 @@ function CombatSettings({ snap, base }: PanelProps) {
   const [hp, setHp] = useState(rules.hp);
   const [hpMax, setHpMax] = useState(rules.hpMax);
   const [tempHp, setTempHp] = useState(rules.tempHp);
+  const [armor, setArmor] = useState(rules.armor);
+  const [initiative, setInitiative] = useState(rules.initiative);
   const [saved, setSaved] = useState(false);
   const { error, busy, run } = useAction();
   return (
@@ -25,13 +27,18 @@ function CombatSettings({ snap, base }: PanelProps) {
         Damage and healing change these fields on a sheet. Use the names of the fields on your sheets: the key of a template field, or the
         name of a field you added by hand. Deal damage from the Initiative panel during a fight, or from an ability whose roll is set to damage.
       </p>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); setSaved(false); run(() => api('PATCH', base, { combatRules: { hp, hpMax, tempHp } })).then(setSaved); }}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); setSaved(false); run(() => api('PATCH', base, { combatRules: { hp, hpMax, tempHp, armor, initiative } })).then(setSaved); }}>
         <div className="row">
           <label>Hit points<input value={hp} onChange={(e) => setHp(e.target.value)} placeholder="hp" /></label>
           <label>Maximum hit points<input value={hpMax} onChange={(e) => setHpMax(e.target.value)} placeholder="None" /></label>
           <label>Temporary hit points<input value={tempHp} onChange={(e) => setTempHp(e.target.value)} placeholder="None" /></label>
         </div>
         <p className="muted">Damage comes off temporary hit points first and stops at zero. Healing stops at the maximum. Leave the last two empty if your game does not have them.</p>
+        <div className="row">
+          <label>Armour<input value={armor} onChange={(e) => setArmor(e.target.value)} placeholder="None" /></label>
+          <label>Initiative bonus<input value={initiative} onChange={(e) => setInitiative(e.target.value)} placeholder="None" /></label>
+        </div>
+        <p className="muted">An ability with a "to hit" bonus rolls a d20 against the target's armour. Starting a fight can roll a d20 plus the initiative bonus for every sheet.</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row"><button className="primary" disabled={busy}>Save combat settings</button>{saved && <span className="ok" role="status">Saved</span>}</div>
       </form>
@@ -56,10 +63,10 @@ export function Settings(props: PanelProps) {
   const loadTokens = () => api('GET', '/tokens').then(setTokens);
   useEffect(() => void loadTokens(), []);
 
-  const download = () => details.run(async () => {
-    const file = await api('GET', `${base}/export`);
+  const download = (files = false) => details.run(async () => {
+    const file = await api('GET', `${base}/export${files ? '?files=1' : ''}`);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([files ? JSON.stringify(file) : JSON.stringify(file, null, 2)], { type: 'application/json' }));
     a.download = `${c.name.replace(/[^\w-]+/g, '-').toLowerCase()}.campaign.json`;
     a.click();
     URL.revokeObjectURL(a.href);
@@ -115,7 +122,8 @@ export function Settings(props: PanelProps) {
             {details.error && <p className="error" role="alert">{details.error}</p>}
             <div className="row">
               <button className="primary" disabled={details.busy}>Save changes</button>
-              <button type="button" onClick={download}>Export to file</button>
+              <button type="button" onClick={() => download()}>Export to file</button>
+              <button type="button" onClick={() => download(true)} title="A larger file that also holds the campaign's pictures and sounds, so it can be moved to another server whole">Export with pictures and sounds</button>
             </div>
           </form>
         </section>

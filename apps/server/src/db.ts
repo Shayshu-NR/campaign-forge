@@ -320,6 +320,11 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE campaigns ADD COLUMN combat_rules TEXT NOT NULL DEFAULT '';
   `,
+  // 15: maps whose picture is not drawn to a grid
+  `
+  ALTER TABLE maps ADD COLUMN grid_shown INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE maps ADD COLUMN view TEXT NOT NULL DEFAULT 'flat';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

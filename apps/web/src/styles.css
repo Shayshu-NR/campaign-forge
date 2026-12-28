@@ -513,3 +513,22 @@ details.clock summary::-webkit-details-marker { display: none; }
 .item-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .item-list .row { align-items: center; }
 .narrow-text { width: 8em; }
+
+/* Pictures in notes */
+.note-picture { display: block; margin: 8px 0; }
+.note-picture img { display: block; max-width: min(100%, 640px); max-height: 70vh; height: auto; border: 1px solid var(--rule); border-radius: 4px; }
+td .note-picture img { max-width: 160px; }
+
+.tag-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-list .tag { display: inline-flex; align-items: center; gap: 4px; }
+.tag-list .tag button { border: 0; background: none; padding: 0 2px; min-height: 0; line-height: 1; cursor: pointer; color: inherit; box-shadow: none; }
+.tag.condition { background: color-mix(in srgb, var(--marker) 30%, var(--sheet)); }
+
+.encounter { border: 1px solid var(--rule); border-left: 4px solid var(--danger); padding: 10px 14px; margin: 12px 0; background: var(--paper); }
+.encounter ul { list-style: none; margin: 0 0 8px; padding: 0; }
+.encounter .count { font-variant-numeric: tabular-nums; font-weight: 600; }
+.notes pre { overflow-x: auto; padding: 10px 12px; background: var(--paper); border: 1px solid var(--rule); }
+
+/* A token standing on an angled map: the diamond it stands on, in its own colour. */
+.token-foot { fill: currentColor; fill-opacity: 0.35; stroke: currentColor; stroke-width: 0.04; }
+.token.selected .token-foot { stroke: var(--highlight); stroke-width: 0.08; }

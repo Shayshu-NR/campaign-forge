@@ -239,6 +239,47 @@ Three things to know:
 from a script, to a sheet by name or id, and return what happened. `damage.dealt` is the event
 afterwards, with `amount`, `original`, `notes`, `hpBefore`, `hpAfter` and `down`.
 
+### Attacks, saves and conditions
+
+An ability that deals damage can ask for more than a roll:
+
+- `attack: "+5"` rolls a d20 plus 5 against the armour field of each target (set in Settings,
+  Combat; `ac` unless changed). A natural 20 always hits and rolls the dice twice, a natural 1
+  always misses, and a target with no armour number is simply hit.
+- `save: "dex_mod"` has each target roll a d20 plus that field of its own sheet against
+  `saveDc`. A save halves the damage, or avoids it when `saveHalf` is false.
+
+A sheet's `conditions` field is a list of words such as "prone" or "poisoned". It shows on the
+sheet and next to the name in the initiative order, and scripts read and write it like any
+other field: `entities.update(id, { data: { conditions: ['prone'] } })`.
+
+### Encounters
+
+```ts
+command('ambush', () => {
+  const made = encounter.start([{ name: 'Goblin', count: 4 }, { name: 'Goblin Boss' }], { at: { x: 12, y: 6 } });
+  if (made.missing.length) chat.whisperGm(`No sheet called ${made.missing.join(', ')}.`);
+});
+command('calm', () => encounter.clear());
+```
+
+`encounter.start` copies each named sheet once per monster, so "Goblin #1" and "Goblin #2" have
+their own hit points and conditions, puts a token for each on the map around `at`, and adds
+them and the party's tokens to the fight with rolled initiative. A sheet's `size` ("Large",
+"Huge") or `token_size` decides how many cells its token covers. `encounter.clear` removes every
+copy and ends the fight.
+
+The same thing can be written into any page, with no script. A fenced block marked `encounter`
+becomes a list with a "Bring them onto the map" button for the game master:
+
+````
+```encounter
+4 Goblin
+1 Goblin Boss
+at 12, 6
+```
+````
+
 ## Scripts by players
 
 Players can write scripts too. They are for a player's own corner of the game: a command that

@@ -39,7 +39,7 @@ interface GridMap {
   /** What one cell measures, such as 5 "ft". */
   cellUnits: number; unitName: string;
   /** With vision on, players see only what their tokens see. `visible` is what the party sees now. */
-  vision: boolean; dark: boolean; visible: string[];
+  vision: boolean; dark: boolean; gridShown: boolean; view: 'flat' | 'iso'; visible: string[];
   drawings: Drawing[];
   /** Painted tiles: "x,y" to a tile id. */
   tiles: Record<string, string>;
@@ -94,7 +94,7 @@ declare function area(name: string, handlers: { enter?: (event: GameEvent<AreaEv
 declare const tiles: { list(): Tile[] };
 interface MapInput {
   name: string; cols?: number; rows?: number; parentId?: string | null; backgroundUrl?: string | null; fogEnabled?: boolean;
-  gridType?: 'square' | 'hex'; cellUnits?: number; unitName?: string; vision?: boolean; dark?: boolean;
+  gridType?: 'square' | 'hex'; cellUnits?: number; unitName?: string; vision?: boolean; dark?: boolean; gridShown?: boolean; view?: 'flat' | 'iso';
 }
 /** A mark on a map. Points are in cells, flattened as x1, y1, x2, y2, ... Text needs one point; lines, boxes and circles need two. */
 interface Drawing { id: string; kind: 'freehand' | 'line' | 'rect' | 'circle' | 'text'; points: number[]; color: string; text?: string; authorId: string | null }
@@ -227,6 +227,13 @@ interface Ability {
   effect: 'none' | 'damage' | 'heal';
   /** For damage, its type, such as "fire". */
   damageType: string;
+  /** A bonus such as "+5". When set, a d20 plus this is rolled against each target's armour before any damage; a 20 always hits and doubles the dice. */
+  attack: string;
+  /** A field on the target's sheet, such as "dex_mod". When set, each target rolls a d20 plus it against `saveDc`. */
+  save: string;
+  saveDc: number;
+  /** A target that saves takes half (true) or nothing (false). */
+  saveHalf: boolean;
 }
 
 /** A sheet as a hit names it. */
@@ -544,9 +551,24 @@ declare const tokens: {
   remove(id: string): void;
 };
 
+/**
+ * Monsters brought onto a map for a fight. Each is a copy of its sheet, named "Skeleton #1",
+ * "Skeleton #2" and so on, with its own hit points. Game master scripts only.
+ */
+declare const encounter: {
+  /**
+   * Copies the named sheets, puts a token for each on the map (the one on the table unless
+   * `mapId` says otherwise) around `at`, and adds them and the party's tokens to the fight with
+   * rolled initiative. `fight: false` only places them. Names with no sheet come back in `missing`.
+   */
+  start(monsters: { name: string; count?: number }[], options?: { mapId?: string; at?: { x: number; y: number }; fight?: boolean }): { created: { name: string; entityId: string; tokenId: string }[]; missing: string[]; combat: Combat };
+  /** Removes every copy made by an encounter, with its tokens, and ends the fight. */
+  clear(): { removed: number };
+};
 declare const combat: {
   get(): Combat;
-  start(combatants: CombatantInput[]): Combat;
+  /** With `roll`, every combatant that has a sheet rolls a d20 plus the sheet's initiative field. */
+  start(combatants: CombatantInput[], options?: { roll?: boolean }): Combat;
   /** Replace the combatant list while combat is running. */
   update(combatants: CombatantInput[]): Combat;
   next(): Combat;
@@ -556,7 +578,7 @@ declare const combat: {
   /** Heals a sheet, up to its maximum. */
   heal(target: string, amount: number, options?: { source?: string; ability?: string }): DamageDealt;
   /** Which sheet fields the campaign uses for hit points. */
-  rules(): { hp: string; hpMax: string; tempHp: string };
+  rules(): { hp: string; hpMax: string; tempHp: string; armor: string; initiative: string };
 };
 
 /** Values that survive between runs. Each script has its own store. */

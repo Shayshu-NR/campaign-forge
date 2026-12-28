@@ -41,3 +41,25 @@ describe('damage', () => {
     expect(describeHit({ target, amount: 6, original: 6, type: '', heal: false, notes: [], absorbed: 4 })).toBe('Pip takes 6 damage (4 soaked by temporary hit points)');
   });
 });
+
+import { parseNotes, parseInline } from './notes.js';
+import { conditionsOf } from './damage.js';
+describe('pictures in notes, and conditions', () => {
+  it('reads the monsters of an encounter from a fenced block', () => {
+    const blocks = parseNotes('Before.\n\n```encounter\n3 Skeleton\n2 x Giant Spider\n[[Rinelda Smitt]]\nat 12, 8\n```\n\nAfter.\n\n```\nplain | text\n```');
+    expect(blocks.map((b) => b.type)).toEqual(['paragraph', 'encounter', 'paragraph', 'code']);
+    expect(blocks[1]).toEqual({ type: 'encounter', monsters: [{ name: 'Skeleton', count: 3 }, { name: 'Giant Spider', count: 2 }, { name: 'Rinelda Smitt', count: 1 }], at: { x: 12, y: 8 } });
+  });
+
+  it('shows only pictures uploaded to the server', () => {
+    const id = 'a'.repeat(32);
+    expect(parseInline(`See ![the map](/api/assets/${id}) here`)).toEqual([
+      { type: 'text', text: 'See ' }, { type: 'image', src: `/api/assets/${id}`, alt: 'the map' }, { type: 'text', text: ' here' },
+    ]);
+    expect(parseInline('![x](https://example.com/a.png)').some((p) => p.type === 'image')).toBe(false);
+  });
+  it('reads conditions as a tidy list', () => {
+    expect(conditionsOf({ conditions: ['prone', ' prone ', '', 4, 'poisoned'] })).toEqual(['prone', 'poisoned']);
+    expect(conditionsOf({ conditions: 'prone' })).toEqual([]);
+  });
+});

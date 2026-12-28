@@ -149,7 +149,7 @@ export class Sync {
         return;
       }
       case 'maps': {
-        const p = patch(['name', 'cols', 'rows', 'gridType', 'cellUnits', 'unitName', 'backgroundUrl', 'fogEnabled', 'vision', 'dark']);
+        const p = patch(['name', 'cols', 'rows', 'gridType', 'cellUnits', 'unitName', 'backgroundUrl', 'fogEnabled', 'vision', 'dark', 'gridShown', 'view']);
         if (creating || fields.includes('parentId')) Object.assign(p, { parentId: ref(next.parentId) });
         const id = creating ? (await e.createMap(ctx, p)).id : change.id;
         if (!creating && Object.keys(p).length) await e.updateMap(ctx, id, p);

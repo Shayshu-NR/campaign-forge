@@ -84,6 +84,7 @@ Formula fields are worked out by the server after every change and stored in `da
 | Method and path | Does | Who |
 |---|---|---|
 | `GET`, `POST /campaigns/:cid/maps` | List; create (`{ name, cols, rows, gridType?: "square" \| "hex", cellUnits?, unitName?, parentId?, backgroundUrl?, ambienceTrackId?, fogEnabled?, vision?, dark? }`) | GM to write |
+| | Maps also take `view: "flat" \| "iso"` and `gridShown`. `iso` draws a square grid as seen from an angle, with tokens standing on it; distances, walls and sight are unchanged. `gridShown: false` hides the grid's lines over a picture that was not drawn to one. | |
 | `GET`, `PATCH`, `DELETE /campaigns/:cid/maps/:id` | Read, update, delete | GM to write |
 | `POST /campaigns/:cid/maps/:id/cells` | `{ layer: "revealed" \| "walls", cells: [[x, y], ...], on: true \| false }` | GM |
 | `POST /campaigns/:cid/maps/:id/tiles` | `{ tile, cells }`. Paints a tile (its id or name) onto cells; `tile: null` clears them. | GM |
@@ -174,10 +175,12 @@ not shown in Replay.
 | Method and path | Does | Who |
 |---|---|---|
 | `GET /campaigns/:cid/combat` | Current combat | Member |
-| `POST /campaigns/:cid/combat/start` | `{ combatants: [{ name, initiative, tokenId?, entityId?, hidden? }] }` | GM |
+| `POST /campaigns/:cid/combat/start` | `{ combatants: [{ name, initiative, tokenId?, entityId?, hidden? }], roll? }`. With `roll`, every combatant with a sheet rolls a d20 plus the campaign's initiative field. | GM |
 | `PUT /campaigns/:cid/combat` | Replace the combatant list | GM |
 | `POST /campaigns/:cid/combat/next` | Advance the turn | GM, or the player whose turn it is |
 | `POST /campaigns/:cid/combat/end` | End combat | GM |
+| `POST /campaigns/:cid/encounter` | `{ monsters: [{ name, count? }], mapId?, at?: { x, y }, fight? }` → `{ created, missing, combat }`. Copies each named sheet ("Skeleton #1", "Skeleton #2"…), so every monster has its own hit points, puts their tokens on the map around `at`, and adds them and the party's tokens to the fight with rolled initiative. `fight: false` only places them. | GM |
+| `DELETE /campaigns/:cid/encounter` | Removes every copy an encounter made, with its tokens, and ends the fight → `{ removed }` | GM |
 | `POST /campaigns/:cid/roll` | `{ expr, label?, secret?, entityId?, vars? }` → roll result | GM, player |
 | `POST /campaigns/:cid/chat` | `{ text }`; text starting with `!` runs a script command | GM, player |
 | `POST /campaigns/:cid/simulate` | `{ runs?: 1–200, maxRounds?, rerollInitiative?, autoBattle? }` → win rates, survival and one fight's log. Plays the current combat on a scratch copy. | GM |
@@ -216,6 +219,16 @@ not shown in Replay.
 | `GET /campaigns/:cid/webhooks/:id/deliveries` | Recent deliveries and their outcomes | GM |
 | `GET /campaigns/:cid/sync` | The campaign as one document with ids, for the [command line tool](cli.md) | GM |
 | `POST /campaigns/:cid/sync` | `{ format, changes: [{ type, id, base, next }], force?, dryRun? }` → what was created, updated and deleted, and any conflicts | GM |
+
+### Campaign files with their pictures
+
+`GET /campaigns/:cid/export?files=1` adds every uploaded picture and sound the campaign uses to
+the file, as `files: [{ id, mime, data }]` with `data` in base64. `POST /campaigns/import`
+uploads them again and points the campaign at the new copies, so one file carries a whole
+campaign to another server. Without `?files=1` the export is text only.
+
+Using an ability takes `advantage: "advantage" | "disadvantage"` in its request to roll the
+attack twice and keep the higher or lower d20.
 
 ## Receiving webhooks
 

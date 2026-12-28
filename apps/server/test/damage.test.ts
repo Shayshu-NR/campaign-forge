@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { useServer } from './helpers.js';
 
-const { table } = useServer();
+const { table, server } = useServer();
 const events = async (who: { call: Function }, base: string, type: string) => ((await who.call('GET', `${base}/events?limit=500`)).body as any[]).filter((e) => e.type === type);
 const hp = async (who: { call: Function }, base: string, id: string) => (await who.call('GET', `${base}/entities/${id}`)).body.data;
 
@@ -35,9 +35,9 @@ describe('damage and healing', () => {
 
   it('use the fields the campaign names', async () => {
     const { gm, base } = await table();
-    expect((await gm.call('GET', base)).body.campaign.combatRules).toEqual({ hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp' });
+    expect((await gm.call('GET', base)).body.campaign.combatRules).toEqual({ hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' });
     expect((await gm.call('PATCH', base, { combatRules: { hp: 'wounds left' } })).body.error).toMatch(/field name/);
-    expect((await gm.call('PATCH', base, { combatRules: { hp: 'stamina', hpMax: 'stamina_max', tempHp: '' } })).body.combatRules).toEqual({ hp: 'stamina', hpMax: 'stamina_max', tempHp: '' });
+    expect((await gm.call('PATCH', base, { combatRules: { hp: 'stamina', hpMax: 'stamina_max', tempHp: '' } })).body.combatRules).toMatchObject({ hp: 'stamina', hpMax: 'stamina_max', tempHp: '', armor: 'ac' });
     const pc = (await gm.call('POST', `${base}/entities`, { name: 'Kel', data: { hp: 99, stamina: 10, stamina_max: 12 } })).body;
     await gm.call('POST', `${base}/damage`, { target: pc.id, amount: 3 });
     expect(await hp(gm, base, pc.id)).toMatchObject({ hp: 99, stamina: 7 });
@@ -172,5 +172,154 @@ describe('scripts that change damage', () => {
     const nyx = sheets.find((e) => e.name === 'Nyx');
     expect(nyx.data.items).toEqual([{ id: sheets.find((e) => e.name === 'Ember ward').id, equipped: true }]);
     expect((await gm.call('POST', `${there}/damage`, { target: nyx.id, amount: 10 })).body.amount).toBe(6);
+  });
+});
+
+describe('attacks and saves', () => {
+  const fight = async () => {
+    const t = await table();
+    const { gm, base, map } = t;
+    const knight = (await gm.call('POST', `${base}/entities`, { name: 'Knight', visibility: 'party', data: { hp: 500, ac: 15, dex_mod: 2, initiative: 30 } })).body;
+    const wall = (await gm.call('POST', `${base}/entities`, { name: 'Wall', visibility: 'party', data: { hp: 500, ac: 99, dex_mod: 100 } })).body;
+    const ogre = (await gm.call('POST', `${base}/entities`, { name: 'Ogre', visibility: 'party', data: { hp: 50, initiative: -30, abilities: [
+      { name: 'Club', target: 'cell', roll: '2d8+4', effect: 'damage', damageType: 'bludgeoning', attack: '+6' },
+      { name: 'Sure thing', target: 'cell', roll: '3', effect: 'damage', attack: '100' },
+      { name: 'Breath', target: 'cell', roll: '20', effect: 'damage', damageType: 'fire', save: 'dex_mod', saveDc: 50 },
+      { name: 'Gas', target: 'cell', roll: '21', effect: 'damage', save: 'dex_mod', saveDc: 12, saveHalf: true },
+      { name: 'Net', target: 'cell', roll: '21', effect: 'damage', save: 'dex_mod', saveDc: 12, saveHalf: false },
+    ] } })).body;
+    await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Knight', x: 2, y: 2, entityId: knight.id });
+    await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Wall', x: 6, y: 6, entityId: wall.id });
+    await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Ogre', x: 3, y: 2, entityId: ogre.id });
+    const use = async (ability: string, x: number, y: number) => (await gm.call('POST', `${base}/entities/${ogre.id}/use`, { ability, target: { x, y } })).body;
+    return { ...t, knight, wall, ogre, use };
+  };
+
+  it('roll a d20 against armour before any damage is rolled', async () => {
+    const { gm, base, use } = await fight();
+    // Armour of 99 is only ever reached by a natural 20, which always hits.
+    let misses = 0;
+    for (let i = 0; i < 12; i++) {
+      const used = await use('Club', 6, 6);
+      if (used.hits.length === 0) { misses++; expect(used.roll).toBe(null); }
+      else expect(used.hits[0].notes[0].text).toBe('a critical hit');
+    }
+    expect(misses).toBeGreaterThan(0);
+    const log = (await events(gm, base, 'chat.message')).map((e) => e.payload.text);
+    expect(log).toContain('Club misses Wall.');
+    expect((await events(gm, base, 'dice.rolled')).some((e) => e.payload.label === 'Ogre: Club, to hit Wall' && /^1d20/.test(e.payload.expr))).toBe(true);
+    // +100 always reaches 15, short of a natural 1.
+    const hits = [];
+    for (let i = 0; i < 6; i++) hits.push(...(await use('Sure thing', 2, 2)).hits);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.every((h: any) => h.amount === 3 || h.notes[0]?.text === 'a critical hit')).toBe(true);
+  });
+
+  it('let the target save for half or for nothing', async () => {
+    const { use } = await fight();
+    // Nobody reaches 50: full damage, and the log says the save failed.
+    const breath = (await use('Breath', 2, 2)).hits[0];
+    expect(breath.amount).toBe(20);
+    expect(breath.text).toMatch(/^Knight takes 20 fire damage \(a failed save of \d+ against 50\)$/);
+    // The wall adds 100, so it always saves.
+    expect((await use('Gas', 6, 6)).hits[0]).toMatchObject({ amount: 10, original: 21 });
+    const net = (await use('Net', 6, 6)).hits[0];
+    expect(net.amount).toBe(0);
+    expect(net.text).toMatch(/^Wall takes no damage \(21 rolled, 21 less from a save of \d+ against 12\)$/);
+  });
+
+  it('roll initiative from the sheets when asked', async () => {
+    const { gm, base, knight, ogre } = await fight();
+    const started = (await gm.call('POST', `${base}/combat/start`, { roll: true, combatants: [
+      { name: 'Ogre', entityId: ogre.id, initiative: 0 }, { name: 'Knight', entityId: knight.id, initiative: 0 }, { name: 'A trap', initiative: 15 },
+    ] })).body;
+    expect(started.combatants.map((c: any) => c.name)).toEqual(['Knight', 'A trap', 'Ogre']);
+    expect(started.combatants[0].initiative).toBeGreaterThanOrEqual(31);
+    expect(started.combatants[1].initiative).toBe(15);
+  });
+});
+
+describe('an export with its pictures', () => {
+  it('carries them to the new campaign, and points everything at the new copies', async () => {
+    const { gm, base, map } = await table();
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const up = await server.app.inject({ method: 'POST', url: `${base}/assets`, payload: png, headers: { authorization: `Bearer ${gm.token}`, 'content-type': 'image/png' } });
+    expect(up.statusCode).toBe(200);
+    const url = up.json().url as string;
+    await gm.call('PATCH', `${base}/maps/${map.id}`, { backgroundUrl: url });
+    await gm.call('POST', `${base}/entities`, { name: 'Letter', body: `A letter.\n\n![The letter](${url})` });
+    const plain = (await gm.call('GET', `${base}/export`)).body;
+    expect(plain.files).toBeUndefined();
+    const file = (await gm.call('GET', `${base}/export?files=1`)).body;
+    expect(file.files).toHaveLength(1);
+    const copy = (await gm.call('POST', '/api/campaigns/import', file)).body;
+    const there = (await gm.call('GET', `/api/campaigns/${copy.id}`)).body;
+    const moved = there.maps[0].backgroundUrl as string;
+    expect(moved).toMatch(/^\/api\/assets\/[0-9a-f]{32}$/);
+    expect(moved).not.toBe(url);
+    expect(there.entities.find((e: any) => e.name === 'Letter').body).toContain(`![The letter](${moved})`);
+    expect((await server.app.inject({ url: moved })).statusCode).toBe(200);
+  });
+});
+
+describe('encounters', () => {
+  it('give every monster its own sheet, token and place in the fight, and clear them away again', async () => {
+    const { gm, player, base, map } = await table();
+    const model = (await gm.call('POST', `${base}/entities`, { kind: 'monster', name: 'Skeleton', data: { hp: 13, hp_max: 13, initiative: 2, size: 'Large' } })).body;
+    const hero = (await gm.call('POST', `${base}/entities`, { kind: 'character', name: 'Hero', visibility: 'party', data: { hp: 10, initiative: 1 } })).body;
+    await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Hero', x: 1, y: 1, entityId: hero.id });
+    const started = await gm.call('POST', `${base}/encounter`, { monsters: [{ name: 'skeleton', count: 3 }, { name: 'Nobody' }], at: { x: 4, y: 4 } });
+    expect(started.status).toBe(200);
+    expect(started.body.missing).toEqual(['Nobody']);
+    expect(started.body.created.map((c: any) => c.name)).toEqual(['Skeleton #1', 'Skeleton #2', 'Skeleton #3']);
+    let snap = (await gm.call('GET', base)).body;
+    const tokens = snap.tokens.filter((t: any) => t.label.startsWith('Skeleton #'));
+    expect(tokens.every((t: any) => t.size === 2)).toBe(true);
+    // No two of them share a cell.
+    const cells = tokens.flatMap((t: any) => [0, 1].flatMap((dx) => [0, 1].map((dy) => `${t.x + dx},${t.y + dy}`)));
+    expect(new Set(cells).size).toBe(cells.length);
+    expect(snap.combat.active).toBe(true);
+    expect(snap.combat.combatants.map((c: any) => c.name).sort()).toEqual(['Hero', 'Skeleton #1', 'Skeleton #2', 'Skeleton #3']);
+    // Hurting one leaves the others, and the sheet they were copied from, as they were.
+    await gm.call('POST', `${base}/damage`, { target: started.body.created[0].entityId, amount: 5 });
+    snap = (await gm.call('GET', base)).body;
+    const hp = (name: string) => snap.entities.find((e: any) => e.name === name).data.hp;
+    expect([hp('Skeleton #1'), hp('Skeleton #2'), hp('Skeleton')]).toEqual([8, 13, 13]);
+    // A second wave joins the fight that is running and carries on the numbering.
+    const more = await gm.call('POST', `${base}/encounter`, { monsters: [{ name: 'Skeleton' }] });
+    expect(more.body.created[0].name).toBe('Skeleton #4');
+    expect(more.body.combat.combatants).toHaveLength(5);
+    expect((await player.call('POST', `${base}/encounter`, { monsters: [{ name: 'Skeleton' }] })).status).toBe(403);
+    expect((await gm.call('DELETE', `${base}/encounter`)).body).toEqual({ removed: 4 });
+    snap = (await gm.call('GET', base)).body;
+    expect(snap.entities.map((e: any) => e.name).sort()).toEqual(['Hero', 'Skeleton']);
+    expect(snap.tokens.map((t: any) => t.label)).toEqual(['Hero']);
+    expect(snap.combat.active).toBe(false);
+    expect(model.id).toBeTruthy();
+  });
+
+  it('can be started from a script', async () => {
+    const { gm, base } = await table();
+    await gm.call('POST', `${base}/entities`, { kind: 'monster', name: 'Rat', data: { hp: 1 } });
+    await gm.call('POST', `${base}/scripts`, { name: 'ambush', source: `command('ambush', () => { const made = encounter.start([{ name: 'Rat', count: 2 }]); chat.send(made.created.length + ' rats'); });\ncommand('calm', () => chat.send(encounter.clear().removed + ' gone'));` });
+    await gm.call('POST', `${base}/chat`, { text: '!ambush' });
+    await gm.call('POST', `${base}/chat`, { text: '!calm' });
+    const log = (await gm.call('GET', base)).body.log.map((e: any) => e.payload.text);
+    expect(log).toContain('2 rats');
+    expect(log).toContain('2 gone');
+  });
+});
+
+describe('a map seen from an angle', () => {
+  it('keeps its view and whether its grid is drawn', async () => {
+    const { gm, base, map } = await table();
+    expect(map).toMatchObject({ view: 'flat', gridShown: true });
+    const changed = (await gm.call('PATCH', `${base}/maps/${map.id}`, { view: 'iso', gridShown: false })).body;
+    expect(changed).toMatchObject({ view: 'iso', gridShown: false });
+    const file = (await gm.call('GET', `${base}/export`)).body;
+    expect(file.maps[0]).toMatchObject({ view: 'iso', gridShown: false });
+    const copy = (await gm.call('POST', '/api/campaigns/import', file)).body;
+    const maps = (await gm.call('GET', `/api/campaigns/${copy.id}`)).body.maps;
+    expect(maps[0]).toMatchObject({ view: 'iso', gridShown: false });
   });
 });

@@ -150,9 +150,13 @@ const PRELUDE = `
       list: () => call('sessions.list'),
       current: () => call('sessions.list').find((s) => s.status === 'running') || null,
     },
+    encounter: {
+      start: (monsters, options) => call('encounter.start', { monsters, options }),
+      clear: () => call('encounter.clear'),
+    },
     combat: {
       get: () => call('combat.get'),
-      start: (combatants) => call('combat.start', { combatants }),
+      start: (combatants, options) => call('combat.start', { combatants, roll: !!(options && options.roll) }),
       update: (combatants) => call('combat.update', { combatants }),
       next: () => call('combat.next'),
       end: () => call('combat.end'),

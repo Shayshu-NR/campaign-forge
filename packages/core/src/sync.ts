@@ -24,7 +24,7 @@ export interface SyncDoc {
   entities: { id: string; kind: string; name: string; ownerId: string | null; visibility: 'gm' | 'party'; data: Record<string, unknown>; gmData: Record<string, unknown>; body: string }[];
   maps: {
     id: string; name: string; parentId: string | null; cols: number; rows: number; gridType: string; cellUnits: number; unitName: string;
-    backgroundUrl: string | null; fogEnabled: boolean; vision: boolean; dark: boolean; walls: string[]; revealed: string[]; drawings: Drawing[];
+    backgroundUrl: string | null; fogEnabled: boolean; vision: boolean; dark: boolean; gridShown?: boolean; view?: 'flat' | 'iso'; walls: string[]; revealed: string[]; drawings: Drawing[];
     /** "x,y" to a tile id. The tile set itself is managed in the app. */
     tiles: Record<string, string>; areas: Area[];
   }[];

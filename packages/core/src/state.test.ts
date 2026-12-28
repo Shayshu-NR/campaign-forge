@@ -5,7 +5,7 @@ import { applyEvent } from './state.js';
 import { EMPTY_COMBAT, tokenVisibleToPlayers, type GameEvent, type GridMap, type Snapshot, type Token } from './types.js';
 
 const base: Snapshot = {
-  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp' }, time: 0, audio: SILENCE },
+  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' }, time: 0, audio: SILENCE },
   role: 'player',
   me: { id: 'u', username: 'u' },
   members: [],
@@ -25,7 +25,7 @@ const token = (over: Partial<Token> = {}): Token => ({
 });
 const map = (over: Partial<GridMap> = {}): GridMap => ({
   id: 'm1', campaignId: 'c', parentId: null, name: 'Cave', cols: 10, rows: 10, backgroundUrl: null, ambienceTrackId: null,
-  fogEnabled: false, revealed: [], walls: [], gridType: 'square', cellUnits: 5, unitName: 'ft', vision: false, dark: false,
+  fogEnabled: false, revealed: [], walls: [], gridType: 'square', cellUnits: 5, unitName: 'ft', vision: false, dark: false, gridShown: true, view: 'flat',
   visible: [], drawings: [], tiles: {}, areas: [], ...over,
 });
 

@@ -86,6 +86,13 @@ export interface GridMap {
   vision: boolean;
   /** A dark map needs light sources (or darkvision) to see anything. Only used with vision. */
   dark: boolean;
+  /** Whether the grid's lines are drawn. Off for a picture that was not drawn to a grid, such as a town seen from above. */
+  gridShown: boolean;
+  /**
+   * 'iso' draws a square grid as seen from an angle: cells become diamonds and tokens stand
+   * upright on them. Only the picture changes; distances, walls and sight work as on a flat map.
+   */
+  view: 'flat' | 'iso';
   /** Cells the party sees right now. Maintained by the server while vision is on. */
   visible: string[];
   drawings: Drawing[];

@@ -3,6 +3,14 @@
 A self-hosted virtual tabletop and campaign manager for people who would rather script their
 game than click through it. It works with any game system: D&D, Pathfinder, or your own rules.
 
+- **Encounters on the page**: list a fight's monsters in any page and bring them onto the map
+  with one click. Each gets its own token and hit points, and initiative is rolled for everyone.
+- **Attack rolls, saves and conditions**: an ability can roll to hit against armour, ask its
+  targets for a saving throw, and deal half or nothing on a save. Sheets carry conditions.
+- **Maps seen from an angle**: a square grid can be drawn isometric, as diamonds with tokens
+  standing on them, to sit over a picture drawn that way. Fog, walls and sight work as usual.
+- **Whole campaigns in one file**: export a campaign with its pictures and sounds and import it
+  on another server. Notes and sheets can show uploaded pictures.
 - **Live table**: a shared square or hex map with tokens, walls, fog of war, line of sight and
   light, drawing and measuring tools, an initiative tracker, and a dice and chat log, synced to
   everyone as it happens.

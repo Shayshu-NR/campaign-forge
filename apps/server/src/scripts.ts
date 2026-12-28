@@ -315,6 +315,8 @@ export class ScriptRunner {
       case 'combat.update': return await e.updateCombat(ctx, a);
       case 'combat.next': return await e.nextTurn(ctx);
       case 'combat.end': return await e.endCombat(ctx);
+      case 'encounter.start': return await e.startEncounter(ctx, { ...(a.options ?? {}), monsters: a.monsters });
+      case 'encounter.clear': return await e.clearEncounter(ctx);
       case 'combat.rules': return (await e.campaign(ctx.campaignId, false)).combatRules;
       case 'combat.damage': {
         // The target and the source may be given as a sheet's id or its name.

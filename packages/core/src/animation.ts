@@ -113,8 +113,20 @@ export interface Ability {
   effect: 'none' | 'damage' | 'heal';
   /** For damage: its type, such as "fire". Scripts can react to it. */
   damageType: string;
+  /**
+   * For damage: what the user adds to a d20 to hit, such as "5" or "@prof + @str_mod". The roll
+   * has to reach the target's armour. Empty means the ability always lands.
+   */
+  attack: string;
+  /** For damage: the field of the target's sheet it adds to a d20 to save, such as "dex_mod". Empty means no save. */
+  save: string;
+  /** What that save has to reach. */
+  saveDc: number;
+  /** Whether a target that saves takes half (true) or nothing. */
+  saveHalf: boolean;
 }
 export const MAX_ABILITIES = 40;
+const FIELD_NAME = /^[A-Za-z_][\w]{0,39}$/;
 
 /** Reads the abilities out of a sheet's data, ignoring anything malformed. */
 export function abilitiesOf(data: Record<string, unknown> | undefined): Ability[] {
@@ -125,5 +137,9 @@ export function abilitiesOf(data: Record<string, unknown> | undefined): Ability[
     .filter((a): a is Record<string, unknown> => !!a && typeof a === 'object' && typeof (a as any).name === 'string' && !!(a as any).name.trim())
     .map((a) => ({ name: text(a.name, 60).trim(), description: text(a.description, 500), target: a.target === 'cell' ? 'cell' : 'none', animation: text(a.animation, 60), roll: text(a.roll, 100),
       effect: a.effect === 'damage' || a.effect === 'heal' ? a.effect : 'none', damageType: a.effect === 'damage' ? text(a.damageType, 30).trim().toLowerCase() : '',
+      attack: a.effect === 'damage' ? text(typeof a.attack === 'number' ? String(a.attack) : a.attack, 60).trim() : '',
+      save: a.effect === 'damage' && FIELD_NAME.test(text(a.save, 40).trim()) ? text(a.save, 40).trim() : '',
+      saveDc: typeof a.saveDc === 'number' && Number.isFinite(a.saveDc) ? Math.max(0, Math.min(99, Math.round(a.saveDc))) : 10,
+      saveHalf: a.saveHalf !== false,
     }));
 }

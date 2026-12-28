@@ -73,9 +73,15 @@ export class Compendium {
       const template = (JSON.parse(pack!.templates) as any[]).find((t) => t.kind === entry.kind);
       if (template && !(await this.engine.listTemplates(ctx)).some((t) => t.kind === entry.kind)) await this.engine.saveTemplate(ctx, template);
     }
+    // A pack lists a monster's attacks as numbers. On a sheet they become abilities: buttons that roll to hit and deal the damage.
+    const data = entry.data ?? {};
+    const attacks = Array.isArray(data.attacks) ? (data.attacks as any[]).filter((a) => a && typeof a.name === 'string' && typeof a.damage === 'string') : [];
+    const abilities = attacks.length && !Array.isArray(data.abilities)
+      ? { abilities: attacks.map((a) => ({ name: a.name, description: '', target: 'cell', animation: '', roll: a.damage, effect: 'damage', damageType: typeof a.type === 'string' ? a.type : '', attack: String(a.bonus ?? '') })) }
+      : {};
     return this.engine.createEntity(ctx, {
       kind: entry.kind, name: overrides.name ?? entry.name, visibility: overrides.visibility, ownerId: overrides.ownerId,
-      data: { ...entry.data, ...(overrides.data && typeof overrides.data === 'object' ? overrides.data : {}) },
+      data: { ...data, ...abilities, ...(overrides.data && typeof overrides.data === 'object' ? overrides.data : {}) },
     });
   }
 

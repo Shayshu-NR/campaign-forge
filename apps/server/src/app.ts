@@ -63,6 +63,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
     if (installed.length && options.logger) console.log(`Installed compendium packs: ${installed.join(', ')}`);
   }
   // trustProxy makes req.ip the real client address behind a reverse proxy, which rate limiting depends on.
+  /** An export with its pictures and sounds inside can be large. */
+  const MAX_EXPORT_BYTES = 200 * 1024 * 1024;
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024, trustProxy: options.trustProxy ?? false });
   await app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
 
@@ -140,14 +142,37 @@ export async function buildApp(options: AppOptions): Promise<App> {
     if (hero) await engine.updateEntity(ctx, hero.id, { ownerId: u.id });
     return campaign;
   });
-  app.post('/api/campaigns/import', async (req) => engine.importCampaign(await user(req), body(req), (c, s) => scripts.create(c, s)));
+  // A file may carry its pictures and sounds. They are uploaded afresh, and every mention of an old file id in the rest of the file is pointed at the new one.
+  app.post('/api/campaigns/import', { bodyLimit: MAX_EXPORT_BYTES }, async (req) => {
+    const file = body(req);
+    return engine.importCampaign(await user(req), file, (c, s) => scripts.create(c, s), undefined, async (ctx) => {
+      if (file.files === undefined) return;
+      if (!Array.isArray(file.files)) throw new HttpError(400, '"files" must be a list of { id, data }');
+      const ids = new Map<string, string>();
+      for (const f of file.files) {
+        if (typeof f?.id !== 'string' || typeof f.data !== 'string') throw new HttpError(400, 'Each file needs an "id" and its bytes as base64 in "data"');
+        ids.set(f.id, (await assets.upload(ctx, Buffer.from(f.data, 'base64'))).id);
+      }
+      delete file.files;
+      const swap = (v: any): any => (typeof v === 'string' ? v.replace(/[0-9a-f]{32}/g, (id) => ids.get(id) ?? id)
+        : Array.isArray(v) ? v.map(swap) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, swap(x)])) : v);
+      for (const key of Object.keys(file)) file[key] = swap(file[key]);
+    });
+  });
   app.get('/api/campaigns/:cid', inCampaign((ctx, _req, u) => engine.snapshot(ctx, u)));
   app.patch('/api/campaigns/:cid', inCampaign((ctx, req) => engine.updateCampaign(ctx, body(req))));
   app.delete('/api/campaigns/:cid', done(async (ctx) => {
     if (ctx.role === 'gm') await assets.removeAll(ctx.campaignId);
     await engine.deleteCampaign(ctx);
   }));
-  app.get('/api/campaigns/:cid/export', inCampaign((ctx) => engine.exportCampaign(ctx)));
+  app.get('/api/campaigns/:cid/export', inCampaign(async (ctx, req) => {
+    const file: any = await engine.exportCampaign(ctx);
+    if (q(req).files) {
+      file.files = [];
+      for (const a of await assets.list(ctx) as { id: string; mime: string }[]) file.files.push({ id: a.id, mime: a.mime, data: (await assets.read(a.id)).bytes.toString('base64') });
+    }
+    return file;
+  }));
   app.post('/api/campaigns/:cid/invite', inCampaign((ctx) => engine.regenerateInvite(ctx)));
   app.get('/api/campaigns/:cid/members', inCampaign((ctx) => engine.members(ctx.campaignId)));
   app.patch('/api/campaigns/:cid/members/:uid', inCampaign((ctx, req) => engine.setMemberRole(ctx, p(req).uid, body(req).role)));
@@ -253,6 +278,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.put('/api/campaigns/:cid/combat', inCampaign((ctx, req) => engine.updateCombat(ctx, body(req))));
   app.post('/api/campaigns/:cid/combat/next', inCampaign(async (ctx) => (await engine.nextTurn(ctx), engine.viewCombat(ctx))));
   app.post('/api/campaigns/:cid/combat/end', inCampaign((ctx) => engine.endCombat(ctx)));
+  app.post('/api/campaigns/:cid/encounter', inCampaign((ctx, req) => engine.startEncounter(ctx, body(req))));
+  app.delete('/api/campaigns/:cid/encounter', inCampaign((ctx) => engine.clearEncounter(ctx)));
   app.post('/api/campaigns/:cid/roll', inCampaign((ctx, req) => {
     const { expr, silent: _ignored, ...opts } = body(req);
     return engine.roll(ctx, expr, opts);

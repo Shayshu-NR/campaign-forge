@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, MAX_ENCOUNTER, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
-  type Calendar, type CombatRules, type Hit, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
+  type Calendar, type CombatRules, type Hit, type HitNote, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
 import { HttpError, int, newId, num, obj, oneOf, str } from './util.js';
@@ -168,7 +168,7 @@ const entityFromRow = (r: any): Entity => ({
 const mapFromRow = (r: any): GridMap => ({
   id: r.id, campaignId: r.campaign_id, parentId: r.parent_id, name: r.name, cols: r.cols, rows: r.rows,
   backgroundUrl: r.background_url, ambienceTrackId: r.ambience_track_id ?? null, fogEnabled: !!r.fog_enabled, revealed: JSON.parse(r.revealed), walls: JSON.parse(r.walls),
-  gridType: r.grid_type, cellUnits: r.cell_units, unitName: r.unit_name, vision: !!r.vision, dark: !!r.dark,
+  gridType: r.grid_type, cellUnits: r.cell_units, unitName: r.unit_name, vision: !!r.vision, dark: !!r.dark, gridShown: r.grid_shown === undefined || r.grid_shown === null ? true : !!r.grid_shown, view: r.view === 'iso' ? 'iso' : 'flat',
   visible: JSON.parse(r.visible), drawings: JSON.parse(r.drawings), tiles: JSON.parse(r.tiles ?? '{}'), areas: JSON.parse(r.areas ?? '[]'),
 });
 const tileFromRow = (r: any): Tile => ({
@@ -191,6 +191,8 @@ function within(value: unknown, name: string, min: number, max: number): number 
   if (n < min || n > max) throw new HttpError(400, `"${name}" must be between ${min} and ${max}`);
   return n;
 }
+/** How many cells across a creature's token is, by the size word on its sheet. */
+const TOKEN_SIZES: Record<string, number> = { large: 2, huge: 3, gargantuan: 4 };
 const tokenFromRow = (r: any): Token => ({
   id: r.id, campaignId: r.campaign_id, mapId: r.map_id, entityId: r.entity_id, label: r.label,
   x: r.x, y: r.y, size: r.size, color: r.color, hidden: !!r.hidden,
@@ -495,7 +497,7 @@ export class Engine {
     return {
       id: r.id, name: r.name, description: r.description, system: r.system, activeMapId: r.active_map_id,
       calendar: r.calendar ? JSON.parse(r.calendar) : DEFAULT_CALENDAR, time: Number(r.game_time),
-      combatRules: r.combat_rules ? JSON.parse(r.combat_rules) : DEFAULT_COMBAT_RULES,
+      combatRules: { ...DEFAULT_COMBAT_RULES, ...(r.combat_rules ? JSON.parse(r.combat_rules) : {}) },
       audio: r.audio ? JSON.parse(r.audio) : SILENCE,
       ...(forGm ? { inviteCode: r.invite_code } : {}),
     };
@@ -537,7 +539,7 @@ export class Engine {
       system: patch.system === undefined ? before.system : str(patch.system, 'system', 100, 0),
       activeMapId: patch.activeMapId === undefined ? before.active_map_id : patch.activeMapId,
       calendar: patch.calendar === undefined ? before.calendar : JSON.stringify(calendar(patch.calendar)),
-      combatRules: patch.combatRules === undefined ? before.combat_rules : JSON.stringify(rules(patch.combatRules, before.combat_rules ? JSON.parse(before.combat_rules) : DEFAULT_COMBAT_RULES)),
+      combatRules: patch.combatRules === undefined ? before.combat_rules : JSON.stringify(rules(patch.combatRules, { ...DEFAULT_COMBAT_RULES, ...(before.combat_rules ? JSON.parse(before.combat_rules) : {}) })),
     };
     if (next.activeMapId !== null) await this.map(ctx, next.activeMapId);
     const old = before.active_map_id ? await this.map(ctx, before.active_map_id) : null;
@@ -791,7 +793,7 @@ export class Engine {
     return this.upsert('maps', {
       id: m.id, campaign_id: m.campaignId, parent_id: m.parentId, name: m.name, cols: m.cols, rows: m.rows,
       background_url: m.backgroundUrl, ambience_track_id: m.ambienceTrackId, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls),
-      grid_type: m.gridType, cell_units: m.cellUnits, unit_name: m.unitName, vision: m.vision ? 1 : 0, dark: m.dark ? 1 : 0,
+      grid_type: m.gridType, cell_units: m.cellUnits, unit_name: m.unitName, vision: m.vision ? 1 : 0, dark: m.dark ? 1 : 0, grid_shown: m.gridShown === false ? 0 : 1, view: m.view === 'iso' ? 'iso' : 'flat',
       visible: JSON.stringify(m.visible), drawings: JSON.stringify(m.drawings), tiles: JSON.stringify(m.tiles), areas: JSON.stringify(m.areas),
     });
   }
@@ -824,7 +826,7 @@ export class Engine {
       gridType: oneOf(input.gridType ?? 'square', 'gridType', GRID_TYPES),
       cellUnits: input.cellUnits === undefined ? 5 : positive(input.cellUnits, 'cellUnits'),
       unitName: str(input.unitName ?? 'ft', 'unitName', 12, 0),
-      vision: !!input.vision, dark: !!input.dark, visible: [],
+      vision: !!input.vision, dark: !!input.dark, gridShown: input.gridShown !== false, view: input.view === 'iso' ? 'iso' : 'flat', visible: [],
       drawings: Array.isArray(input.drawings) ? input.drawings.slice(0, MAX_DRAWINGS).map((d: unknown) => drawing(d, null)) : [],
       tiles: {}, areas: [],
     };
@@ -852,6 +854,8 @@ export class Engine {
       unitName: patch.unitName === undefined ? before.unitName : str(patch.unitName, 'unitName', 12, 0),
       vision: patch.vision === undefined ? before.vision : !!patch.vision,
       dark: patch.dark === undefined ? before.dark : !!patch.dark,
+      gridShown: patch.gridShown === undefined ? before.gridShown : !!patch.gridShown,
+      view: patch.view === undefined ? before.view : patch.view === 'iso' ? 'iso' : 'flat',
     };
     if (next.parentId === id) throw new HttpError(400, 'A map cannot be its own parent');
     if (next.parentId) await this.map(ctx, next.parentId);
@@ -1363,7 +1367,18 @@ export class Engine {
 
   async startCombat(ctx: Ctx, input: any): Promise<Combat> {
     this.gm(ctx);
-    const combatants = this.combatants(input.combatants ?? []);
+    let combatants = this.combatants(input.combatants ?? []);
+    // "roll" gives every combatant with a sheet a d20 plus the sheet's initiative field. The rest keep what they were given.
+    if (input.roll) {
+      const field = (await this.campaign(ctx.campaignId, false)).combatRules.initiative;
+      const sheets = new Map((await this.db.all('SELECT * FROM entities WHERE campaign_id = ?', [ctx.campaignId])).map((r) => { const e = entityFromRow(r); return [e.id, e] as const; }));
+      combatants = combatants.map((c) => {
+        const sheet = c.entityId ? sheets.get(c.entityId) : undefined;
+        if (!sheet) return c;
+        const bonus = field ? sheet.data[field] : 0;
+        return { ...c, initiative: rollDice('1d20').total + (typeof bonus === 'number' ? bonus : 0) };
+      }).sort((a, b) => b.initiative - a.initiative);
+    }
     const combat: Combat = { active: true, round: 1, currentId: combatants[0]?.id ?? null, combatants };
     await this.saveCombat(ctx, combat, 'combat.started');
     if (combat.currentId) await this.emitTurn(ctx, combat);
@@ -1415,6 +1430,105 @@ export class Engine {
     const combat: Combat = { active: false, round: 0, currentId: null, combatants: [] };
     await this.saveCombat(ctx, combat, 'combat.ended');
     return combat;
+  }
+
+  // ---- encounters ------------------------------------------------------------------------
+
+  /**
+   * Brings monsters onto a map and into the fight. Each one is a copy of its sheet, so each has
+   * its own hit points and conditions. The copies are marked, and clearEncounter removes them.
+   */
+  async startEncounter(ctx: Ctx, input: any): Promise<{ created: { name: string; entityId: string; tokenId: string }[]; missing: string[]; combat: Combat }> {
+    this.gm(ctx);
+    const wanted = Array.isArray(input?.monsters) ? input.monsters : [];
+    if (!wanted.length) throw new HttpError(400, 'An encounter needs at least one monster');
+    const mapId = input.mapId ?? await this.activeMapId(ctx.campaignId);
+    if (!mapId) throw new HttpError(400, 'Put a map on the table first');
+    const map = await this.map(ctx, str(mapId, 'mapId', 40));
+    const sheets = (await this.db.all('SELECT * FROM entities WHERE campaign_id = ?', [ctx.campaignId])).map(entityFromRow);
+    const models = sheets.filter((e) => !e.gmData?.copyOf);
+    const here = (await this.db.all('SELECT * FROM tokens WHERE map_id = ?', [map.id])).map(tokenFromRow);
+    const taken = new Set<string>();
+    const claim = (x: number, y: number, size: number) => { for (let dx = 0; dx < size; dx++) for (let dy = 0; dy < size; dy++) taken.add(`${x + dx},${y + dy}`); };
+    const free = (x: number, y: number, size: number) => {
+      if (x < 0 || y < 0 || x + size > map.cols || y + size > map.rows) return false;
+      for (let dx = 0; dx < size; dx++) for (let dy = 0; dy < size; dy++) if (taken.has(`${x + dx},${y + dy}`)) return false;
+      return true;
+    };
+    for (const t of here) claim(t.x, t.y, t.size);
+    const at = {
+      x: int(input.at?.x ?? Math.floor(map.cols * 0.6), 'at.x', 0, Math.max(0, map.cols - 1)),
+      y: int(input.at?.y ?? Math.floor(map.rows * 0.3), 'at.y', 0, Math.max(0, map.rows - 1)),
+    };
+    // The nearest free place to the gathering point, looking outwards ring by ring.
+    const place = (size: number) => {
+      for (let r = 0; r <= Math.max(map.cols, map.rows); r++) {
+        for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          if (free(at.x + dx, at.y + dy, size)) return { x: at.x + dx, y: at.y + dy };
+        }
+      }
+      return { x: Math.min(at.x, map.cols - size), y: Math.min(at.y, map.rows - size) };
+    };
+    const created: { name: string; entityId: string; tokenId: string }[] = [];
+    const missing: string[] = [];
+    let total = 0;
+    for (const want of wanted) {
+      const name = str(want?.name, 'name', 120).trim();
+      const count = int(want?.count ?? 1, 'count', 1, MAX_ENCOUNTER);
+      const model = models.find((e) => e.name.toLowerCase() === name.toLowerCase());
+      if (!model) { missing.push(name); continue; }
+      if ((total += count) > MAX_ENCOUNTER) throw new HttpError(400, `An encounter can bring at most ${MAX_ENCOUNTER} monsters at once`);
+      // Numbering carries on from the copies already there: a second wave of skeletons starts after the first.
+      const prefix = `${model.name} #`;
+      let number = Math.max(0, ...sheets.filter((e) => e.gmData?.copyOf === model.id && e.name.startsWith(prefix)).map((e) => Number(e.name.slice(prefix.length)) || 0));
+      const size = typeof model.data.token_size === 'number' ? Math.max(1, Math.min(8, Math.round(model.data.token_size))) : TOKEN_SIZES[String(model.data.size ?? '').toLowerCase()] ?? 1;
+      const picture = typeof model.data.token === 'string' && /^\/api\/assets\/[0-9a-f]{32}$/.test(model.data.token) ? model.data.token : null;
+      for (let i = 0; i < count; i++) {
+        const label = `${prefix}${++number}`.slice(0, 60);
+        const copy = await this.createEntity(ctx, {
+          kind: model.kind, name: `${prefix}${number}`, visibility: 'gm', data: structuredClone(model.data),
+          body: `One of the [[${model.name}]] in this fight.`, gmData: { ...(model.gmData ?? {}), copyOf: model.id },
+        });
+        sheets.push(copy);
+        const spot = place(size);
+        claim(spot.x, spot.y, size);
+        const token = await this.createToken(ctx, { mapId: map.id, label, x: spot.x, y: spot.y, size, color: '#b3364a', entityId: copy.id, imageUrl: picture });
+        created.push({ name: copy.name, entityId: copy.id, tokenId: token.id });
+      }
+    }
+    // The characters with a token on this map fight too. Whoever is already fighting keeps their place.
+    const before = await this.combat(ctx.campaignId);
+    const fighting = new Set(before.active ? before.combatants.map((c) => c.tokenId) : []);
+    const party = here.filter((t) => t.entityId && !fighting.has(t.id) && sheets.find((e) => e.id === t.entityId)?.kind === 'character')
+      .map((t) => ({ name: t.label, tokenId: t.id, entityId: t.entityId }));
+    const joining = [...party, ...created.map((c) => ({ name: c.name, tokenId: c.tokenId, entityId: c.entityId }))];
+    let combat = before;
+    if (input.fight !== false && joining.length) {
+      if (!before.active) combat = await this.startCombat(ctx, { combatants: joining, roll: true });
+      else {
+        const field = (await this.campaign(ctx.campaignId, false)).combatRules.initiative;
+        const rolled = joining.map((c) => {
+          const bonus = field ? sheets.find((e) => e.id === c.entityId)?.data[field] : 0;
+          return { ...c, initiative: rollDice('1d20').total + (typeof bonus === 'number' ? bonus : 0) };
+        });
+        combat = await this.updateCombat(ctx, { combatants: [...before.combatants, ...rolled] });
+      }
+    }
+    return { created, missing, combat };
+  }
+
+  /** Removes every copy an encounter made, with its tokens, and ends the fight. */
+  async clearEncounter(ctx: Ctx): Promise<{ removed: number }> {
+    this.gm(ctx);
+    const copies = (await this.db.all('SELECT * FROM entities WHERE campaign_id = ?', [ctx.campaignId])).map(entityFromRow).filter((e) => e.gmData?.copyOf);
+    const ids = new Set(copies.map((e) => e.id));
+    for (const row of await this.db.all('SELECT * FROM tokens WHERE campaign_id = ?', [ctx.campaignId])) {
+      if (row.entity_id && ids.has(row.entity_id)) await this.deleteToken(ctx, row.id);
+    }
+    for (const e of copies) await this.deleteEntity(ctx, e.id);
+    if ((await this.combat(ctx.campaignId)).active) await this.endCombat(ctx);
+    return { removed: copies.length };
   }
 
   // ---- music and ambience --------------------------------------------------------------
@@ -1659,9 +1773,45 @@ export class Engine {
       target = { x: int(t.x, 'target.x', 0, map.cols - 1), y: int(t.y, 'target.y', 0, map.rows - 1) };
     } else if (ability.target === 'cell') throw new HttpError(400, `Choose where ${ability.name} goes: send "target" as a cell { x, y }`);
 
-    const rolled = ability.roll ? await this.roll(ctx, ability.roll, { entityId: entity.id, label: `${entity.name}: ${ability.name}` }) : null;
+    // Who it lands on: whoever stands on the target, or, for healing with no target, the user.
+    const heal = ability.effect === 'heal';
+    const struck: Entity[] = [];
+    if (ability.effect !== 'none') {
+      const ids = target && map
+        ? [...new Set((await this.tokensOn(map.id)).filter((t) => t.entityId && target!.x >= t.x && target!.x < t.x + t.size && target!.y >= t.y && target!.y < t.y + t.size).map((t) => t.entityId!))]
+          .filter((id) => heal || id !== entity.id)
+        : heal ? [entity.id] : [];
+      for (const id of ids) {
+        const row = await this.db.get('SELECT * FROM entities WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
+        if (row) struck.push(entityFromRow(row));
+      }
+    }
+    const campaign = await this.campaign(ctx.campaignId, false);
+    const numbers = (e: Entity) => Object.fromEntries(Object.entries({ ...e.data, ...(e.gmData ?? {}) }).filter(([, v]) => typeof v === 'number')) as Record<string, number>;
+    const quiet = (expr: string, vars: Record<string, number>) => {
+      try { return rollDice(expr, { vars }); } catch (err) { if (err instanceof DiceError) throw new HttpError(400, err.message); throw err; }
+    };
+    // An attack rolls to hit each target before any damage is rolled: a d20 plus the bonus, against the target's armour.
+    const landed = new Map<string, { crit: boolean }>();
+    const attacks = ability.effect === 'damage' && !!ability.attack;
+    if (attacks) {
+      const d20 = given.advantage === 'advantage' ? '2d20kh1' : given.advantage === 'disadvantage' ? '2d20kl1' : '1d20';
+      const bonus = ability.attack.replace(/^\+\s*/, '');
+      for (const t of struck) {
+        const open = t.visibility === 'party';
+        const toHit = await this.roll(ctx, `${d20} + ${bonus}`, { entityId: entity.id, label: `${entity.name}: ${ability.name}, to hit${open ? ` ${t.name}` : ''}` });
+        const natural = toHit.terms[0]?.rolls.find((r) => r.kept)?.value ?? 0;
+        const armor = campaign.combatRules.armor ? t.data[campaign.combatRules.armor] : undefined;
+        const hit = natural === 20 || (natural !== 1 && (typeof armor !== 'number' || toHit.total >= armor));
+        if (hit) landed.set(t.id, { crit: natural === 20 });
+        else await this.emit(ctx, 'chat.message', { text: `${ability.name} misses ${t.name}.` }, open ? { audience: 'all' } : vis({ text: `${ability.name} misses.` }));
+      }
+    }
+    const worthRolling = !attacks || !struck.length || landed.size > 0;
+    const rolled = ability.roll && worthRolling ? await this.roll(ctx, ability.roll, { entityId: entity.id, label: `${entity.name}: ${ability.name}` }) : null;
     const shared = entity.visibility === 'party';
-    if (!rolled) await this.emit(ctx, 'chat.message', { text: `${entity.name} uses ${ability.name}.` }, { audience: shared ? 'all' : 'gm' });
+    // A swing that missed everyone has already been told.
+    if (!rolled && worthRolling) await this.emit(ctx, 'chat.message', { text: `${entity.name} uses ${ability.name}.` }, { audience: shared ? 'all' : 'gm' });
     const payload = {
       entity: { id: entity.id, name: entity.name, kind: entity.kind, ownerId: entity.ownerId }, ability,
       mapId: map?.id ?? null, tokenId: token?.id ?? null, from: token ? { x: token.x, y: token.y } : null, target,
@@ -1673,16 +1823,24 @@ export class Engine {
       const exists = (await this.listAnimations(ctx)).some((a) => a.name.toLowerCase() === ability.animation.toLowerCase());
       if (exists) await this.playAnimation(ctx, ability.animation, { mapId: map.id, from: token?.id ?? target, to: target ?? undefined });
     }
-    // An ability marked as damage or healing applies its roll: to whoever stands on the target, or, for healing with no target, to the user.
+    // An ability marked as damage or healing applies its roll to those it landed on.
     const hits: unknown[] = [];
     if (ability.effect !== 'none' && rolled) {
-      const heal = ability.effect === 'heal';
-      const struck = target && map
-        ? [...new Set((await this.tokensOn(map.id)).filter((t) => t.entityId && target!.x >= t.x && target!.x < t.x + t.size && target!.y >= t.y && target!.y < t.y + t.size).map((t) => t.entityId!))]
-          .filter((id) => heal || id !== entity.id)
-        : heal ? [entity.id] : [];
-      for (const id of struck)
-        hits.push(await this.dealDamage(ctx, { target: id, amount: Math.max(0, rolled.total), type: ability.damageType, heal, sourceId: entity.id, ability: ability.name }, true));
+      for (const t of struck) {
+        if (attacks && !landed.has(t.id)) continue;
+        let amount = Math.max(0, rolled.total);
+        const notes: HitNote[] = [];
+        const change = (to: number, text: string) => { notes.push({ by: '', text, from: amount, to }); amount = to; };
+        // A natural 20 rolls the damage dice a second time. Flat bonuses are not doubled.
+        if (landed.get(t.id)?.crit) change(amount + quiet(ability.roll, numbers(entity)).terms.reduce((sum, term) => sum + term.total, 0), 'a critical hit');
+        if (!heal && ability.save) {
+          const bonus = t.data[ability.save];
+          const save = quiet('1d20', {}).total + (typeof bonus === 'number' ? bonus : 0);
+          if (save >= ability.saveDc) change(ability.saveHalf ? Math.floor(amount / 2) : 0, `a save of ${save} against ${ability.saveDc}`);
+          else notes.push({ by: '', text: `a failed save of ${save} against ${ability.saveDc}`, from: amount, to: amount });
+        }
+        hits.push(await this.dealDamage(ctx, { target: t.id, amount, original: Math.max(0, rolled.total), notes, type: ability.damageType, heal, sourceId: entity.id, ability: ability.name }, true));
+      }
     }
     return { ...payload, hits };
   }
@@ -1718,6 +1876,8 @@ export class Engine {
       target: party(target), source: source ? party(source) : null, amount: given.amount, original: given.amount, type, heal,
       ability: given.ability ? str(given.ability, 'ability', 60) : null, items: equipped(target), sourceItems: equipped(source), notes: [],
     };
+    // An ability has already settled whether it hit and whether the target saved.
+    if (internal && Array.isArray(given.notes)) hit = { ...hit, original: typeof given.original === 'number' ? given.original : hit.original, notes: given.notes };
     if (this.damageHook) hit = await this.damageHook(ctx, hit);
 
     // A handler may have changed the sheet (used up a charge, say), so it is read again before the hit lands.
