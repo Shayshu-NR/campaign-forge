@@ -8,6 +8,7 @@ import { CalendarSettings } from './Clock';
 const ROLE_LABEL = { gm: 'Game master', player: 'Player', spectator: 'Spectator' } as const;
 import { TrackSettings } from './Sound';
 import { AnimationSettings } from './Animations';
+import { TileSettings } from './Terrain';
 
 export function Settings(props: PanelProps) {
   const { snap, base } = props;
@@ -54,6 +55,7 @@ export function Settings(props: PanelProps) {
       )}
       {isGm && <TrackSettings {...props} />}
       {isGm && <AnimationSettings {...props} />}
+      {isGm && <TileSettings {...props} />}
       <section>
         <h2>People</h2>
         {isGm && (

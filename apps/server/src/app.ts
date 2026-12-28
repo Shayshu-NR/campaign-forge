@@ -170,10 +170,24 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.patch('/api/campaigns/:cid/maps/:id', inCampaign((ctx, req) => engine.updateMap(ctx, p(req).id, body(req))));
   app.post('/api/campaigns/:cid/maps/:id/cells', inCampaign((ctx, req) =>
     engine.setCells(ctx, p(req).id, body(req).layer, body(req).cells, body(req).on !== false)));
+  app.post('/api/campaigns/:cid/maps/:id/tiles', inCampaign((ctx, req) => engine.paintTiles(ctx, p(req).id, body(req).tile, body(req).cells)));
+  app.get('/api/campaigns/:cid/maps/:id/areas', inCampaign((ctx, req) => engine.listAreas(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/maps/:id/areas', inCampaign((ctx, req) => engine.saveArea(ctx, p(req).id, body(req))));
+  app.patch('/api/campaigns/:cid/maps/:id/areas/:aid', inCampaign((ctx, req) => engine.saveArea(ctx, p(req).id, body(req), p(req).aid)));
+  app.delete('/api/campaigns/:cid/maps/:id/areas/:aid', done((ctx, req) => engine.deleteArea(ctx, p(req).id, p(req).aid)));
+  app.post('/api/campaigns/:cid/maps/:id/areas/:aid/click', inCampaign((ctx, req) => engine.clickArea(ctx, p(req).id, p(req).aid)));
+  app.post('/api/campaigns/:cid/maps/:id/areas/:aid/reset', inCampaign((ctx, req) => engine.resetArea(ctx, p(req).id, p(req).aid)));
   app.delete('/api/campaigns/:cid/maps/:id', done((ctx, req) => engine.deleteMap(ctx, p(req).id)));
   app.post('/api/campaigns/:cid/maps/:id/drawings', inCampaign((ctx, req) => engine.addDrawing(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/maps/:id/drawings', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, null)));
   app.delete('/api/campaigns/:cid/maps/:id/drawings/:did', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, p(req).did)));
+
+  // ---- tiles --------------------------------------------------------------------------------
+  app.get('/api/campaigns/:cid/tiles', inCampaign((ctx) => engine.listTiles(ctx.campaignId)));
+  app.post('/api/campaigns/:cid/tiles', inCampaign((ctx, req) => engine.saveTile(ctx, body(req), undefined, (id) => assets.requireImage(ctx, id))));
+  app.post('/api/campaigns/:cid/tiles/starter', inCampaign((ctx) => engine.addStarterTiles(ctx)));
+  app.patch('/api/campaigns/:cid/tiles/:id', inCampaign((ctx, req) => engine.saveTile(ctx, body(req), p(req).id, (id) => assets.requireImage(ctx, id))));
+  app.delete('/api/campaigns/:cid/tiles/:id', done((ctx, req) => engine.deleteTile(ctx, p(req).id)));
 
   // ---- animations ---------------------------------------------------------------------------
   app.get('/api/campaigns/:cid/animations', inCampaign((ctx) => engine.listAnimations(ctx)));

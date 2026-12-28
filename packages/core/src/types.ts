@@ -1,4 +1,5 @@
 import type { Animation } from './animation.js';
+import type { Area, Tile } from './terrain.js';
 import type { NowPlaying, Track } from './audio.js';
 import type { Calendar } from './calendar.js';
 import type { Template } from './template.js';
@@ -84,6 +85,10 @@ export interface GridMap {
   /** Cells the party sees right now. Maintained by the server while vision is on. */
   visible: string[];
   drawings: Drawing[];
+  /** Painted tiles: "x,y" to the id of a tile in the campaign's tile set. */
+  tiles: Record<string, string>;
+  /** Named parts of the map that react to tokens and clicks. Players get only the ones shown to them, without their actions. */
+  areas: Area[];
 }
 
 /** A mark on the map. Points are in board units (cells), flattened as x1, y1, x2, y2, ... */
@@ -210,6 +215,7 @@ export interface Snapshot {
   /** Game masters get every track; everyone else only the one that is playing. */
   tracks: Track[];
   animations: Animation[];
+  tiles: Tile[];
   maps: GridMap[];
   tokens: Token[];
   combat: Combat;

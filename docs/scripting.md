@@ -49,7 +49,8 @@ receives `{ seq, type, payload, actor, ts }`; `actor.type` is `'user'`, `'script
 |---|---|
 | `entity.created`, `entity.updated` | `{ entity }` |
 | `entity.deleted` | `{ id }` |
-| `map.created`, `map.updated` | `{ map }` (includes fog and wall changes) |
+| `map.created`, `map.updated` | `{ map }` (includes fog, wall, tile and area changes) |
+| `area.entered`, `area.left`, `area.clicked` | `{ area, mapId, token, party, by }`: a token walked into or out of an area, or someone clicked it |
 | `map.deleted` | `{ id }` |
 | `token.created` | `{ token }` |
 | `token.moved` | `{ token, from: { x, y } }`, when only the position changed |
@@ -81,7 +82,9 @@ The full signatures are in [`sdk/campaign-forge.d.ts`](../sdk/campaign-forge.d.t
 | `roll(expr, options?)` | Rolls and logs. Options: `label`, `secret`, `silent`, `entityId`, `vars` |
 | `chat` | `send(text)`, `whisperGm(text)` |
 | `entities` | `list(kind?)`, `get(id)`, `find(name)`, `create(input)`, `update(id, patch)`, `remove(id)` |
-| `maps` | `list()`, `get(id)`, `active()`, `create(input)`, `update(id, patch)`, `reveal(id, cells)`, `hide(id, cells)`, `addWalls(id, cells)`, `removeWalls(id, cells)`, `draw(id, drawing)`, `erase(id, drawingId?)`, `distance(id, from, to)`, `lineOfSight(id, from, to)`, `remove(id)` |
+| `maps` | `list()`, `get(id)`, `active()`, `create(input)`, `update(id, patch)`, `reveal(id, cells)`, `hide(id, cells)`, `addWalls(id, cells)`, `removeWalls(id, cells)`, `draw(id, drawing)`, `erase(id, drawingId?)`, `distance(id, from, to)`, `lineOfSight(id, from, to)`, `setTiles(id, cells, tileName \| null)`, `areas(id)`, `area(id, name)`, `addArea(id, area)`, `updateArea(id, name, patch)`, `removeArea(id, name)`, `resetArea(id, name)`, `clickArea(id, name)`, `remove(id)` |
+| `tiles` | `list()`: the campaign's tile set |
+| `area(name, { enter?, leave?, click? })` | Runs a handler when a token walks into or out of the area with that name, or someone clicks it |
 | `tokens` | `list(mapId?)`, `get(id)`, `at(mapId, x, y)`, `create(input)`, `update(id, patch)`, `move(id, x, y)`, `remove(id)` |
 | `ability(name, handler, { entity? })` | Runs `handler` when that ability is used; with `entity`, only by that sheet |
 | `combat` | `get()`, `start(combatants)`, `update(combatants)`, `next()`, `end()` |
@@ -130,6 +133,37 @@ on('token.moved', (event) => {
 leave, in seconds; both default to the tracks' own settings, as does `volume` (0 to 1). Loop
 points belong to the track and are set in Settings. Changing the music needs game master
 permissions, so a player's script can read `audio.current()` but not play anything.
+
+### Areas and tiles
+
+An area is a part of a map the game master marks out with the Areas tool. `area()` ties a script
+to one by name:
+
+```ts
+area('Boss room', {
+  enter: (event) => event.payload.party && audio.play('Boss theme'),
+  leave: () => audio.ambience(),
+});
+
+area('Lever', {
+  click: (event) => {
+    const gate = maps.area(event.payload.mapId, 'Gate');
+    // Clearing a tile that blocks movement is how a door opens.
+    maps.setTiles(event.payload.mapId, gate.cells, null);
+  },
+});
+```
+
+The payload has the `area`, the `mapId`, the `token` that moved (for a click, the nearest token
+of whoever clicked, or `null`), whether that token belongs to a player (`party`), and who did it
+(`by`). Events are raised for every token, monsters included, so check `party` when it matters.
+
+An area can also do simple things with no script at all: its own actions, set in the area editor,
+can write in the log, play music or a sound, play an animation, lift the fog, swap its tiles, or
+run one of your `command()`s. The script hears the event first, then the area's actions run.
+
+Tiles come from the campaign's tile set (Settings). `maps.setTiles` takes a tile's name, so a
+script can close a door again, flood a room, or collapse a tunnel.
 
 ### Abilities and animations
 
@@ -215,5 +249,6 @@ tactics, install your own version of that script and pass `autoBattle: false` to
 | [`monster-chase.ts`](../examples/scripts/monster-chase.ts) | Enemy movement each round |
 | [`long-rest.ts`](../examples/scripts/long-rest.ts) | Game time: resting, healing and torches burning down |
 | [`boss-music.ts`](../examples/scripts/boss-music.ts) | Music that changes when the party walks into a room |
+| [`dungeon-gate.ts`](../examples/scripts/dungeon-gate.ts) | Map areas: a lever that opens and shuts a gate by swapping tiles, and a trapped pressure plate |
 | [`fireball.ts`](../examples/scripts/fireball.ts) | An ability on one character: an animation from their token to where they aim, then damage and saves |
 | [`auto-battle.ts`](../examples/scripts/auto-battle.ts) | A whole fight played by script; what the simulator uses |

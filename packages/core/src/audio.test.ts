@@ -39,7 +39,7 @@ describe('where a track is', () => {
 describe('audio events', () => {
   const base: Snapshot = {
     campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, time: 0, audio: SILENCE },
-    role: 'player', me: { id: 'u', username: 'u' }, members: [], entities: [], templates: [], sessions: [], tracks: [], animations: [], maps: [], tokens: [],
+    role: 'player', me: { id: 'u', username: 'u' }, members: [], entities: [], templates: [], sessions: [], tracks: [], animations: [], tiles: [], maps: [], tokens: [],
     combat: EMPTY_COMBAT, log: [], lastSeq: 0,
   };
   const ev = (seq: number, type: string, payload: unknown): GameEvent => ({ seq, campaignId: 'c', type, payload, actor: { type: 'system', id: 's', name: 's' }, ts: 0 });

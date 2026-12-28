@@ -401,3 +401,22 @@ details.clock summary::-webkit-details-marker { display: none; }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .step { border-left: 3px solid var(--rule); padding-left: 10px; display: grid; gap: 6px; }
 .step input[type="number"] { width: 6.5em; }
+
+/* Tiles and areas */
+.tile { pointer-events: none; }
+.tile-swatch { display: inline-block; flex: none; width: 28px; height: 28px; border: 1px solid var(--ink); border-radius: 3px; align-self: center; }
+.tile-row { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.tile-row .row { align-items: flex-end; }
+.area { pointer-events: none; }
+.area path { fill: currentColor; fill-opacity: 0.16; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.area path.fill { stroke: none; }
+.area path.edge { fill: none; stroke-linecap: square; }
+.area.secret path { stroke-dasharray: 5 4; }
+.area.selected path { fill-opacity: 0.38; stroke-width: 3.5; }
+.area text { fill: var(--board-ink); text-anchor: middle; font-family: var(--display-small); font-weight: 700; paint-order: stroke; stroke: var(--board-cell); stroke-width: 0.08; }
+.area.clickable { pointer-events: auto; cursor: pointer; }
+.area.clickable:hover path { fill-opacity: 0.4; }
+.area-editor .action { align-items: center; }
+.area-editor label.inline { display: flex; flex-direction: row; align-items: center; gap: 6px; }
+.area-editor label.inline input { width: 5em; }
+.area-editor code { font-size: 0.9em; }

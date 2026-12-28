@@ -13,6 +13,10 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   points, and fade in and out per track. Sound effects play over the music without interrupting
   it. Everyone hears the same thing, and scripts can change it, for example to boss music when
   someone steps into the boss room.
+- **Maps you build and wire up**: make your own tiles (a colour or a picture, blocking sight,
+  movement or both) and paint maps with them. Mark out areas that react when tokens walk in or
+  out, or when someone clicks them: write in the log, change the music, lift the fog, swap tiles
+  to open a door, or run a script.
 - **Abilities and animations**: give a sheet abilities, each a button. Clicking one can roll dice,
   ask you to aim on the map, and play an animation everyone sees, such as a fireball flying from
   your token to where it lands. Scripts can listen for an ability on one character and take it

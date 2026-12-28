@@ -41,7 +41,57 @@ interface GridMap {
   /** With vision on, players see only what their tokens see. `visible` is what the party sees now. */
   vision: boolean; dark: boolean; visible: string[];
   drawings: Drawing[];
+  /** Painted tiles: "x,y" to a tile id. */
+  tiles: Record<string, string>;
+  areas: Area[];
 }
+
+/** A kind of cell painted onto maps: a wall, a door, water. Game masters make them in Settings. */
+interface Tile { id: string; name: string; color: string; imageUrl: string | null; blocksSight: boolean; blocksMove: boolean }
+
+interface AreaAction {
+  on: 'enter' | 'leave' | 'click';
+  do: 'message' | 'whisper' | 'music' | 'ambience' | 'sound' | 'animation' | 'reveal' | 'tile' | 'command';
+  /** The text, or the name of the track, animation, tile or command. */
+  value: string;
+  /** Happens the first time only, until the area is reset. */
+  once: boolean;
+  done: boolean;
+}
+/** A named part of a map that reacts when tokens walk in or out, or when someone clicks it. */
+interface Area {
+  id: string; name: string; color: string;
+  /** Cells as "x,y" strings. */
+  cells: string[];
+  /** Players see it on the map. */
+  shown: boolean;
+  clickable: boolean;
+  /** How close a player's token must be to click it, in cells. 0 means anywhere. */
+  reach: number;
+  /** Whose tokens set off its enter and leave actions. Events are raised for every token. */
+  trips: 'party' | 'anyone';
+  actions: AreaAction[];
+}
+type AreaInput = Partial<Omit<Area, 'id' | 'cells' | 'actions'>> & { cells?: Cell[]; actions?: Partial<AreaAction>[] };
+interface AreaEvent {
+  area: Area;
+  mapId: string;
+  /** The token that walked in or out. For a click, the nearest token of whoever clicked, or null. */
+  token: Token | null;
+  /** True when the token belongs to a player. */
+  party: boolean;
+  /** The id of the person who moved the token or clicked, or null for a script. */
+  by: string | null;
+}
+
+/**
+ * Run code when a token walks into or out of an area with this name, or someone clicks it.
+ *
+ *     area('Boss room', { enter: (e) => e.payload.party && audio.play('Boss theme'), leave: () => audio.ambience() });
+ */
+declare function area(name: string, handlers: { enter?: (event: GameEvent<AreaEvent>) => void; leave?: (event: GameEvent<AreaEvent>) => void; click?: (event: GameEvent<AreaEvent>) => void }): void;
+
+declare const tiles: { list(): Tile[] };
 interface MapInput {
   name: string; cols?: number; rows?: number; parentId?: string | null; backgroundUrl?: string | null; fogEnabled?: boolean;
   gridType?: 'square' | 'hex'; cellUnits?: number; unitName?: string; vision?: boolean; dark?: boolean;
@@ -91,6 +141,11 @@ interface EventPayloads {
   'map.created': { map: GridMap };
   'map.updated': { map: GridMap };
   'map.deleted': { id: string };
+  'area.entered': AreaEvent;
+  'area.left': AreaEvent;
+  'area.clicked': AreaEvent;
+  'tile.saved': { tile: Tile };
+  'tile.deleted': { id: string };
   'token.created': { token: Token };
   /** A token changed position and nothing else. */
   'token.moved': { token: Token; from: { x: number; y: number } };
@@ -368,6 +423,18 @@ declare const maps: {
   distance(id: string, from: Cell, to: Cell): { cells: number; distance: number; unit: string };
   /** True when no wall stands between the two cells. */
   lineOfSight(id: string, from: Cell, to: Cell): boolean;
+  /** Paints a tile (by name or id) onto cells, or clears them when `tile` is null. This is how a script opens a door. */
+  setTiles(id: string, cells: Cell[], tile: string | null): GridMap;
+  areas(id: string): Area[];
+  /** An area by name or id, or null. */
+  area(id: string, name: string): Area | null;
+  addArea(id: string, area: AreaInput & { name: string }): Area;
+  updateArea(id: string, area: string, patch: AreaInput): Area;
+  removeArea(id: string, area: string): void;
+  /** Lets an area's once-only actions happen again. */
+  resetArea(id: string, area: string): Area;
+  /** Clicks an area, as a person would. */
+  clickArea(id: string, area: string): { area: Area; tokenId: string | null };
   remove(id: string): void;
 };
 

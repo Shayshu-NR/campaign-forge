@@ -7,7 +7,7 @@ import { SYNC_FORMAT, type SyncDoc } from '@campaign-forge/core';
  *   campaign.json                    name, system, calendar, game time, the map on the table
  *   entities/<kind>/<name>.json      a sheet: fields, secrets, owner, visibility
  *   entities/<kind>/<name>.md        its notes
- *   maps/<name>.json                 a map with its walls, fog, drawings and tokens
+ *   maps/<name>.json                 a map with its walls, tiles, areas, fog, drawings and tokens
  *   scripts/<name>.ts                a game master script
  *   scripts/<name>.json              its name and whether it is on
  *   templates/<kind>.json            the fields of every sheet of that kind
@@ -148,7 +148,7 @@ export function fromFiles(files: Files, base: SyncDoc): SyncDoc {
     const id = unique(idFor(path, map.id), path);
     doc.maps.push({
       name: stem(path), parentId: null, cols: 24, rows: 16, gridType: 'square', cellUnits: 5, unitName: 'ft', backgroundUrl: null,
-      fogEnabled: false, vision: false, dark: false, walls: [], revealed: [], drawings: [], ...map, id,
+      fogEnabled: false, vision: false, dark: false, walls: [], revealed: [], drawings: [], tiles: {}, areas: [], ...map, id,
     } as SyncDoc['maps'][number]);
     if (!Array.isArray(tokens)) problems.push(`${path}: "tokens" must be a list`);
     else tokens.forEach((t: any, i: number) => doc.tokens.push({

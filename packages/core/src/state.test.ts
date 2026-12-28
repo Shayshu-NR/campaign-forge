@@ -9,7 +9,7 @@ const base: Snapshot = {
   role: 'player',
   me: { id: 'u', username: 'u' },
   members: [],
-  entities: [], templates: [], sessions: [], tracks: [], animations: [],
+  entities: [], templates: [], sessions: [], tracks: [], animations: [], tiles: [],
   maps: [],
   tokens: [],
   combat: EMPTY_COMBAT,
@@ -26,7 +26,7 @@ const token = (over: Partial<Token> = {}): Token => ({
 const map = (over: Partial<GridMap> = {}): GridMap => ({
   id: 'm1', campaignId: 'c', parentId: null, name: 'Cave', cols: 10, rows: 10, backgroundUrl: null, ambienceTrackId: null,
   fogEnabled: false, revealed: [], walls: [], gridType: 'square', cellUnits: 5, unitName: 'ft', vision: false, dark: false,
-  visible: [], drawings: [], ...over,
+  visible: [], drawings: [], tiles: {}, areas: [], ...over,
 });
 
 describe('applyEvent', () => {

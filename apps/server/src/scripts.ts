@@ -248,6 +248,13 @@ export class ScriptRunner {
       case 'maps.create': return await e.createMap(ctx, a);
       case 'maps.update': return await e.updateMap(ctx, a.id, a.patch ?? {});
       case 'maps.cells': return await e.setCells(ctx, a.id, a.layer, a.cells, !!a.on);
+      case 'maps.tiles': return await e.paintTiles(ctx, a.id, a.tile, a.cells);
+      case 'maps.areas': return await e.listAreas(ctx, a.id);
+      case 'maps.saveArea': return await e.saveArea(ctx, a.id, a.area, a.ref);
+      case 'maps.removeArea': return void await e.deleteArea(ctx, a.id, a.ref);
+      case 'maps.resetArea': return await e.resetArea(ctx, a.id, a.ref);
+      case 'maps.clickArea': return await e.clickArea(ctx, a.id, a.ref);
+      case 'tiles.list': return await e.listTiles(ctx.campaignId);
       case 'maps.remove': return void await e.deleteMap(ctx, a.id);
       case 'maps.draw': return await e.addDrawing(ctx, a.id, a.drawing);
       case 'maps.erase': return void await e.removeDrawing(ctx, a.id, a.drawingId ?? null);

@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
-  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation,
+  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
 import { HttpError, int, newId, num, obj, oneOf, str } from './util.js';
@@ -159,8 +159,16 @@ const mapFromRow = (r: any): GridMap => ({
   id: r.id, campaignId: r.campaign_id, parentId: r.parent_id, name: r.name, cols: r.cols, rows: r.rows,
   backgroundUrl: r.background_url, ambienceTrackId: r.ambience_track_id ?? null, fogEnabled: !!r.fog_enabled, revealed: JSON.parse(r.revealed), walls: JSON.parse(r.walls),
   gridType: r.grid_type, cellUnits: r.cell_units, unitName: r.unit_name, vision: !!r.vision, dark: !!r.dark,
-  visible: JSON.parse(r.visible), drawings: JSON.parse(r.drawings),
+  visible: JSON.parse(r.visible), drawings: JSON.parse(r.drawings), tiles: JSON.parse(r.tiles ?? '{}'), areas: JSON.parse(r.areas ?? '[]'),
 });
+const tileFromRow = (r: any): Tile => ({
+  id: r.id, campaignId: r.campaign_id, name: r.name, color: r.color, assetId: r.asset_id ?? null, imageUrl: r.asset_id ? `/api/assets/${r.asset_id}` : null,
+  blocksSight: !!r.blocks_sight, blocksMove: !!r.blocks_move,
+});
+const MAX_TILES = 200;
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+/** An area as players may know it: where it is and whether it can be clicked, not what it does. */
+const publicArea = (a: Area): Area => ({ ...a, actions: [] });
 const trackFromRow = (r: any): Track => ({
   id: r.id, campaignId: r.campaign_id, name: r.name, kind: r.kind === 'effect' ? 'effect' : 'music', assetId: r.asset_id, url: `/api/assets/${r.asset_id}`,
   volume: Number(r.volume), loop: !!r.looping, loopStart: Number(r.loop_start), loopEnd: r.loop_end === null ? null : Number(r.loop_end),
@@ -203,9 +211,10 @@ function publicEntity(e: Entity): Entity | null {
 
 /** Players do not learn the layout of walls they have not uncovered yet. */
 function publicMap(m: GridMap): GridMap {
-  if (!m.fogEnabled && !m.vision) return m;
+  const areas = m.areas.filter((a) => a.shown).map(publicArea);
+  if (!m.fogEnabled && !m.vision) return { ...m, areas };
   const revealed = new Set(m.revealed);
-  return { ...m, walls: m.walls.filter((w) => revealed.has(w)) };
+  return { ...m, areas, walls: m.walls.filter((w) => revealed.has(w)), tiles: Object.fromEntries(Object.entries(m.tiles).filter(([k]) => revealed.has(k))) };
 }
 
 function publicCombat(c: Combat): Combat {
@@ -432,7 +441,7 @@ export class Engine {
     const end = to > 0 ? Math.min(to, lastSeq) : lastSeq;
     let start: Snapshot = {
       campaign: { ...await this.campaign(ctx.campaignId, false), activeMapId: null, time: 0 }, role: 'gm', me, members: await this.members(ctx.campaignId),
-      entities: [], templates: [], sessions: [], tracks: [], animations: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
+      entities: [], templates: [], sessions: [], tracks: [], animations: [], tiles: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
     };
     const events: GameEvent[] = [];
     for (let after = 0; after < end;) {
@@ -563,7 +572,7 @@ export class Engine {
     return {
       campaign, role: ctx.role, me, members: await this.members(ctx.campaignId),
       entities: await this.listEntities(ctx), templates: await this.listTemplates(ctx), sessions: await this.listSessions(ctx),
-      tracks: await this.listTracks(ctx), animations: await this.listAnimations(ctx), maps, tokens,
+      tracks: await this.listTracks(ctx), animations: await this.listAnimations(ctx), tiles: await this.listTiles(ctx.campaignId), maps, tokens,
       combat: isGm ? combat : publicCombat(combat),
       log: logRows.reverse().map(eventFromRow).map((e) => viewFor(e, ctx.role, ctx.userId)).filter((e): e is GameEvent => !!e),
       lastSeq,
@@ -761,7 +770,7 @@ export class Engine {
       id: m.id, campaign_id: m.campaignId, parent_id: m.parentId, name: m.name, cols: m.cols, rows: m.rows,
       background_url: m.backgroundUrl, ambience_track_id: m.ambienceTrackId, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls),
       grid_type: m.gridType, cell_units: m.cellUnits, unit_name: m.unitName, vision: m.vision ? 1 : 0, dark: m.dark ? 1 : 0,
-      visible: JSON.stringify(m.visible), drawings: JSON.stringify(m.drawings),
+      visible: JSON.stringify(m.visible), drawings: JSON.stringify(m.drawings), tiles: JSON.stringify(m.tiles), areas: JSON.stringify(m.areas),
     });
   }
 
@@ -795,6 +804,7 @@ export class Engine {
       unitName: str(input.unitName ?? 'ft', 'unitName', 12, 0),
       vision: !!input.vision, dark: !!input.dark, visible: [],
       drawings: Array.isArray(input.drawings) ? input.drawings.slice(0, MAX_DRAWINGS).map((d: unknown) => drawing(d, null)) : [],
+      tiles: {}, areas: [],
     };
     if (map.parentId) await this.map(ctx, map.parentId);
     await this.saveMap(map);
@@ -866,7 +876,8 @@ export class Engine {
       `SELECT t.id FROM tokens t JOIN entities e ON e.id = t.entity_id
        JOIN members m ON m.user_id = e.owner_id AND m.campaign_id = t.campaign_id
        WHERE t.map_id = ? AND m.role = 'player'`, [map.id])).map((r) => r.id));
-    const visible = [...partyVision(map, all.filter((t) => partyIds.has(t.id)), all)];
+    const sight = { ...map, walls: blockedCells(map, await this.listTiles(map.campaignId), 'blocksSight') };
+    const visible = [...partyVision(sight, all.filter((t) => partyIds.has(t.id)), all)];
     const explored = new Set(map.revealed);
     const before = explored.size;
     for (const k of visible) explored.add(k);
@@ -920,7 +931,8 @@ export class Engine {
 
   async mapLineOfSight(ctx: Ctx, id: string, a: unknown, b: unknown): Promise<boolean> {
     // Players (and their scripts) reason only about the walls they have uncovered.
-    return lineOfSight(ctx.role === 'gm' ? await this.mapRaw(ctx, id) : await this.map(ctx, id), cell(a), cell(b));
+    const map = ctx.role === 'gm' ? await this.mapRaw(ctx, id) : await this.map(ctx, id);
+    return lineOfSight({ ...map, walls: blockedCells(map, await this.listTiles(ctx.campaignId), 'blocksSight') }, cell(a), cell(b));
   }
 
   async deleteMap(ctx: Ctx, id: string) {
@@ -938,6 +950,256 @@ export class Engine {
     await this.emit(ctx, 'map.deleted', { id }, wasActive ? vis({ id }) : vis(undefined));
     if (wasActive)
       await this.emit(ctx, 'campaign.updated', { campaign: await this.campaign(ctx.campaignId, true) }, vis({ campaign: await this.campaign(ctx.campaignId, false) }));
+  }
+
+  // ---- tiles ----------------------------------------------------------------------------
+
+  async listTiles(campaignId: string): Promise<Tile[]> {
+    return (await this.db.all('SELECT * FROM tiles WHERE campaign_id = ? ORDER BY name', [campaignId]) as any[]).map(tileFromRow);
+  }
+
+  /** Finds a tile by id or, failing that, by name (ignoring case). */
+  async tile(ctx: Ctx, ref: unknown): Promise<Tile> {
+    const wanted = str(ref, 'tile', 120);
+    const all = await this.listTiles(ctx.campaignId);
+    const found = all.find((t) => t.id === wanted) ?? all.find((t) => t.name.toLowerCase() === wanted.toLowerCase());
+    if (!found) throw new HttpError(404, `There is no tile called "${wanted}"`);
+    return found;
+  }
+
+  /** `requireImage` checks that an asset is an image of this campaign; it lives with the uploads. */
+  async saveTile(ctx: Ctx, input: any, id?: string, requireImage?: (assetId: string) => Promise<unknown>): Promise<Tile> {
+    this.gm(ctx);
+    const before = id ? await this.tile(ctx, id) : null;
+    const given = obj(input, 'tile');
+    const pick = <T>(key: string, fallback: T, read: (v: unknown) => T): T => (given[key] !== undefined ? read(given[key]) : before ? (before as any)[key] : fallback);
+    const assetId = pick<string | null>('assetId', null, (v) => (v ? str(v, 'assetId', 64) : null));
+    if (assetId && assetId !== before?.assetId) await requireImage?.(assetId);
+    const tile: Tile = {
+      id: before?.id ?? newId(), campaignId: ctx.campaignId, assetId, imageUrl: assetId ? `/api/assets/${assetId}` : null,
+      name: pick('name', '', (v) => str(v, 'name', 60)),
+      color: pick('color', '#6b6f76', (v) => {
+        if (typeof v !== 'string' || !HEX_COLOR.test(v)) throw new HttpError(400, '"color" must be written like #6b6f76');
+        return v.toLowerCase();
+      }),
+      blocksSight: pick('blocksSight', false, (v) => !!v),
+      blocksMove: pick('blocksMove', false, (v) => !!v),
+    };
+    const all = await this.listTiles(ctx.campaignId);
+    // Areas and scripts refer to tiles by name, so names are unique.
+    if (all.some((t) => t.id !== tile.id && t.name.toLowerCase() === tile.name.toLowerCase())) throw new HttpError(400, `There is already a tile called "${tile.name}"`);
+    if (!before && all.length >= MAX_TILES) throw new HttpError(400, `A campaign can hold ${MAX_TILES} tiles. Delete some first.`);
+    await this.upsert('tiles', {
+      id: tile.id, campaign_id: tile.campaignId, name: tile.name, color: tile.color, asset_id: tile.assetId,
+      blocks_sight: tile.blocksSight ? 1 : 0, blocks_move: tile.blocksMove ? 1 : 0, created_at: Date.now(),
+    });
+    await this.emit(ctx, 'tile.saved', { tile });
+    // A tile that starts or stops blocking sight changes what the party sees wherever it is painted.
+    if (before && before.blocksSight !== tile.blocksSight)
+      for (const m of await this.listMapsRaw(ctx.campaignId)) if (Object.values(m.tiles).includes(tile.id)) await this.commitMap(ctx, m);
+    return tile;
+  }
+
+  /** Adds the starter set, skipping names that are taken. */
+  async addStarterTiles(ctx: Ctx): Promise<Tile[]> {
+    this.gm(ctx);
+    const have = new Set((await this.listTiles(ctx.campaignId)).map((t) => t.name.toLowerCase()));
+    for (const t of STARTER_TILES) if (!have.has(t.name.toLowerCase())) await this.saveTile(ctx, t);
+    return await this.listTiles(ctx.campaignId);
+  }
+
+  async deleteTile(ctx: Ctx, id: string) {
+    this.gm(ctx);
+    const tile = await this.tile(ctx, id);
+    for (const m of await this.listMapsRaw(ctx.campaignId)) {
+      if (!Object.values(m.tiles).includes(tile.id)) continue;
+      await this.commitMap(ctx, { ...m, tiles: Object.fromEntries(Object.entries(m.tiles).filter(([, t]) => t !== tile.id)) });
+    }
+    await this.db.run('DELETE FROM tiles WHERE id = ?', [tile.id]);
+    await this.emit(ctx, 'tile.deleted', { id: tile.id });
+  }
+
+  /** Paints a tile onto cells of a map, or clears them when `tileRef` is null or ''. */
+  async paintTiles(ctx: Ctx, mapId: string, tileRef: unknown, cellsIn: unknown): Promise<GridMap> {
+    this.gm(ctx);
+    const map = await this.map(ctx, mapId);
+    const tile = tileRef === null || tileRef === undefined || tileRef === '' ? null : await this.tile(ctx, tileRef);
+    if (!Array.isArray(cellsIn) || cellsIn.length > 40_000) throw new HttpError(400, '"cells" must be a list of [x, y] pairs');
+    const tiles = { ...map.tiles };
+    for (const c of cellsIn) {
+      const [x, y] = typeof c === 'string' ? c.split(',').map(Number) : (c as number[]);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x! < 0 || y! < 0 || x! >= map.cols || y! >= map.rows) continue;
+      if (tile) tiles[cellKey(x!, y!)] = tile.id;
+      else delete tiles[cellKey(x!, y!)];
+    }
+    return await this.commitMap(ctx, { ...map, tiles });
+  }
+
+  /** Replaces every painted tile on a map. For imports and sync. Unknown tile ids are dropped. */
+  async setTileMap(ctx: Ctx, mapId: string, input: unknown, ids?: Map<string, string>): Promise<GridMap> {
+    this.gm(ctx);
+    const map = await this.map(ctx, mapId);
+    const known = new Set((await this.listTiles(ctx.campaignId)).map((t) => t.id));
+    const tiles: Record<string, string> = {};
+    for (const [key, raw] of Object.entries(obj(input ?? {}, 'tiles'))) {
+      const [x, y] = key.split(',').map(Number);
+      const id = ids ? ids.get(String(raw)) : String(raw);
+      if (id && known.has(id) && Number.isInteger(x) && Number.isInteger(y) && x! >= 0 && y! >= 0 && x! < map.cols && y! < map.rows) tiles[cellKey(x!, y!)] = id;
+    }
+    return await this.commitMap(ctx, { ...map, tiles });
+  }
+
+  // ---- areas ----------------------------------------------------------------------------
+
+  private readArea(input: unknown, before: Area | null, map: GridMap): Area {
+    try {
+      return parseArea(input, before, before?.id ?? newId(), map.cols, map.rows);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+  }
+
+  /** Finds an area on a map by id or name. Game masters only: players never look areas up. */
+  private areaOn(map: GridMap, ref: unknown): Area {
+    const wanted = str(ref, 'area', 120);
+    const found = map.areas.find((a) => a.id === wanted) ?? map.areas.find((a) => a.name.toLowerCase() === wanted.toLowerCase());
+    if (!found) throw new HttpError(404, `There is no area called "${wanted}" on ${map.name}`);
+    return found;
+  }
+
+  async listAreas(ctx: Ctx, mapId: string): Promise<Area[]> {
+    return (await this.map(ctx, mapId)).areas;
+  }
+
+  async saveArea(ctx: Ctx, mapId: string, input: unknown, ref?: string): Promise<Area> {
+    this.gm(ctx);
+    const map = await this.map(ctx, mapId);
+    const before = ref ? this.areaOn(map, ref) : null;
+    const area = this.readArea(input, before, map);
+    if (map.areas.some((a) => a.id !== area.id && a.name.toLowerCase() === area.name.toLowerCase())) throw new HttpError(400, `This map already has an area called "${area.name}"`);
+    if (!before && map.areas.length >= MAX_AREAS) throw new HttpError(400, `A map can hold ${MAX_AREAS} areas. Delete some first.`);
+    const next = { ...map, areas: before ? map.areas.map((a) => (a.id === area.id ? area : a)) : [...map.areas, area] };
+    await this.saveMap(next);
+    await this.emitMap(ctx, 'map.updated', next);
+    return area;
+  }
+
+  /** Replaces every area on a map. For imports and sync. */
+  async setAreas(ctx: Ctx, mapId: string, input: unknown): Promise<GridMap> {
+    this.gm(ctx);
+    const map = await this.map(ctx, mapId);
+    if (!Array.isArray(input) || input.length > MAX_AREAS) throw new HttpError(400, `"areas" must be a list of at most ${MAX_AREAS} areas`);
+    const areas: Area[] = [];
+    for (const raw of input) {
+      const area = this.readArea(raw, null, map);
+      const id = typeof raw?.id === 'string' && /^[\w-]{6,40}$/.test(raw.id) && !areas.some((a) => a.id === raw.id) ? raw.id : area.id;
+      if (!areas.some((a) => a.name.toLowerCase() === area.name.toLowerCase())) areas.push({ ...area, id });
+    }
+    const next = { ...map, areas };
+    await this.saveMap(next);
+    await this.emitMap(ctx, 'map.updated', next);
+    return next;
+  }
+
+  async deleteArea(ctx: Ctx, mapId: string, ref: string) {
+    this.gm(ctx);
+    const map = await this.map(ctx, mapId);
+    const area = this.areaOn(map, ref);
+    const next = { ...map, areas: map.areas.filter((a) => a.id !== area.id) };
+    await this.saveMap(next);
+    await this.emitMap(ctx, 'map.updated', next);
+  }
+
+  /** Lets an area's once-only actions happen again. */
+  async resetArea(ctx: Ctx, mapId: string, ref: string): Promise<Area> {
+    this.gm(ctx);
+    const map = await this.map(ctx, mapId);
+    const area = this.areaOn(map, ref);
+    return await this.saveArea(ctx, mapId, { actions: area.actions.map((a) => ({ ...a, done: false })) }, area.id);
+  }
+
+  /** Someone clicks an area: a lever, a door, a chest. */
+  async clickArea(ctx: Ctx, mapId: string, ref: string) {
+    this.writer(ctx);
+    const isGm = ctx.role === 'gm';
+    // map() makes sure a player is asking about the map on the table.
+    await this.map(ctx, mapId);
+    const map = mapFromRow(await this.db.get('SELECT * FROM maps WHERE id = ?', [mapId]));
+    const area = map.areas.find((a) => a.id === ref) ?? (isGm ? this.areaOn(map, ref) : undefined);
+    if (!area || (!isGm && !(area.shown && area.clickable))) throw new HttpError(404, 'There is nothing to click there');
+    // Whoever clicks acts through their nearest token, if they have one on the map.
+    const mine = ctx.userId
+      ? (await this.db.all('SELECT t.* FROM tokens t JOIN entities e ON e.id = t.entity_id WHERE t.map_id = ? AND e.owner_id = ?', [mapId, ctx.userId]) as any[]).map(tokenFromRow)
+      : [];
+    const nearest = mine.map((t) => ({ t, d: distanceToArea(map.gridType, area, t) })).sort((a, b) => a.d - b.d)[0];
+    if (!isGm && area.reach > 0 && (!nearest || nearest.d > area.reach))
+      throw new HttpError(400, `Move one of your tokens within ${area.reach} ${area.reach === 1 ? 'cell' : 'cells'} of ${area.name} to use it`);
+    await this.trip(ctx, map, area, 'click', nearest?.t ?? null, true);
+    return { area: isGm ? area : publicArea(area), tokenId: nearest?.t.id ?? null };
+  }
+
+  /** A token moved: tell every area it walked out of or into. */
+  private async crossAreas(ctx: Ctx, map: GridMap, before: Token, after: Token) {
+    if (!map.areas.length) return;
+    const was = areasAt(map, before.x, before.y), now = areasAt(map, after.x, after.y);
+    const left = was.filter((a) => !now.some((b) => b.id === a.id)), entered = now.filter((a) => !was.some((b) => b.id === a.id));
+    if (!left.length && !entered.length) return;
+    const party = !!after.entityId && !!await this.db.get(
+      "SELECT 1 AS yes FROM entities e JOIN members m ON m.user_id = e.owner_id AND m.campaign_id = e.campaign_id WHERE e.id = ? AND m.role = 'player'", [after.entityId]);
+    for (const a of left) await this.trip(ctx, map, a, 'leave', after, party);
+    for (const a of entered) await this.trip(ctx, map, a, 'enter', after, party);
+  }
+
+  /**
+   * An area was entered, left or clicked. Scripts hear about it first, then the area's own
+   * actions run with game master authority, in order. An action that cannot run (a track that
+   * was deleted, say) is reported to the game master and does not stop the rest.
+   */
+  private async trip(ctx: Ctx, map: GridMap, area: Area, on: Trigger, token: Token | null, party: boolean) {
+    const type = { enter: 'area.entered', leave: 'area.left', click: 'area.clicked' }[on];
+    const active = await this.activeMapId(ctx.campaignId);
+    const payload = { area, mapId: map.id, token, party, by: ctx.userId };
+    const open = area.shown && map.id === active && (!token || this.tokenPublic(token, map, active));
+    await this.emit(ctx, type, payload, vis(open ? { ...payload, area: publicArea(area) } : undefined));
+    if (on !== 'click' && area.trips === 'party' && !party) return;
+
+    const sys: Ctx = { ...ctx, role: 'gm', actor: { type: 'system', id: `area:${area.id}`, name: area.name } };
+    const fired: number[] = [];
+    for (const [i, action] of area.actions.entries()) {
+      if (action.on !== on || (action.once && action.done)) continue;
+      fired.push(i);
+      try {
+        await this.act(sys, map, area, action, token);
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err;
+        await this.emit(sys, 'chat.message', { text: `Could not ${on === 'click' ? 'answer the click' : `react to ${token?.label ?? 'a token'}`}: ${err.message}` }, { audience: 'gm' });
+      }
+    }
+    const spent = fired.filter((i) => area.actions[i]!.once);
+    if (!spent.length) return;
+    // The actions may have changed the map (lifted fog, swapped tiles), so start from what is stored now.
+    const fresh = mapFromRow(await this.db.get('SELECT * FROM maps WHERE id = ?', [map.id]));
+    const next = { ...fresh, areas: fresh.areas.map((a) => (a.id === area.id ? { ...a, actions: a.actions.map((x, i) => (spent.includes(i) ? { ...x, done: true } : x)) } : a)) };
+    await this.saveMap(next);
+    await this.emitMap(sys, 'map.updated', next);
+  }
+
+  private async act(sys: Ctx, map: GridMap, area: Area, action: AreaAction, token: Token | null) {
+    const text = () => fillText(action.value, { token: token?.label, area: area.name });
+    switch (action.do) {
+      case 'message': return void await this.emit(sys, 'chat.message', { text: str(text(), 'value', 2000) });
+      case 'whisper': return void await this.emit(sys, 'chat.message', { text: str(text(), 'value', 2000) }, { audience: 'gm' });
+      case 'music': return void await this.playTrack(sys, action.value);
+      case 'ambience': return void await this.playAmbience(sys);
+      case 'sound': return void await this.playEffect(sys, action.value);
+      case 'animation': return void await this.playAnimation(sys, action.value, { mapId: map.id, from: token ? token.id : areaCentre(area) });
+      case 'reveal': return void await this.setCells(sys, map.id, 'revealed', area.cells, true);
+      case 'tile': return void await this.paintTiles(sys, map.id, action.value, area.cells);
+      case 'command': {
+        const [name = '', ...args] = action.value.trim().replace(/^!/, '').split(/\s+/);
+        if (!name || !await this.commandHook?.(sys, name.toLowerCase(), args)) throw new HttpError(400, `No script provides the command "!${name}"`);
+      }
+    }
   }
 
   // ---- tokens ---------------------------------------------------------------------------
@@ -1021,7 +1283,7 @@ export class Engine {
       light: patch.light === undefined ? before.light : int(patch.light, 'light', 0, 200),
       darkvision: patch.darkvision === undefined ? before.darkvision : int(patch.darkvision, 'darkvision', 0, 200),
     };
-    if (!isGm && map.walls.includes(cellKey(next.x, next.y))) throw new HttpError(400, 'A wall is in the way');
+    if (!isGm && blockedCells(map, await this.listTiles(ctx.campaignId), 'blocksMove').includes(cellKey(next.x, next.y))) throw new HttpError(400, 'A wall is in the way');
     if (next.entityId && next.entityId !== before.entityId) await this.entityRaw(ctx, next.entityId);
     await this.saveToken(next);
     const moved = next.x !== before.x || next.y !== before.y;
@@ -1029,6 +1291,7 @@ export class Engine {
     await this.emitToken(ctx, moved && moveOnly ? 'token.moved' : 'token.updated', next, seen.map, visible,
       moved ? { from: { x: before.x, y: before.y } } : {});
     if (seen.changed) await this.emitMap(ctx, 'map.updated', seen.map);
+    if (moved) await this.crossAreas(ctx, seen.map, before, next);
     return next;
   }
 
@@ -1558,6 +1821,8 @@ export class Engine {
       sessions: (await this.listSessions(ctx)).map(({ title, scheduledAt, recap, gmNotes, status }) => ({ title, scheduledAt, recap, gmNotes, status })),
       templates: (await this.listTemplates(ctx)).map(({ kind, name, fields }) => ({ kind, name, fields })),
       animations: (await this.listAnimations(ctx)).map(({ name, steps, sound }) => ({ name, steps, sound })),
+      // Like tracks, a tile's picture stays on the server it was uploaded to.
+      tiles: (await this.listTiles(ctx.campaignId)).map(({ campaignId: _c, imageUrl: _u, ...t }) => t),
       // Tracks travel as settings that point at an uploaded file; the audio itself stays on the server it was uploaded to.
       tracks: (await this.listTracks(ctx)).map(({ campaignId: _c, url: _u, ...t }) => t),
       entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
@@ -1585,12 +1850,15 @@ export class Engine {
     for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
     for (const t of file.tracks ?? []) ids.set(t.id, (await this.saveTrack(ctx, t)).id);
     for (const a of file.animations ?? []) await this.saveAnimation(ctx, a);
+    for (const t of file.tiles ?? []) ids.set(t.id, (await this.saveTile(ctx, t)).id);
     const maps: any[] = file.maps ?? [];
     for (const m of maps) {
       const created = await this.createMap(ctx, { ...m, parentId: null, ambienceTrackId: ids.get(m.ambienceTrackId) ?? null });
       ids.set(m.id, created.id);
       await this.setCells(ctx, created.id, 'revealed', m.revealed ?? [], true);
       await this.setCells(ctx, created.id, 'walls', m.walls ?? [], true);
+      if (m.tiles && Object.keys(m.tiles).length) await this.setTileMap(ctx, created.id, m.tiles, ids);
+      if (m.areas?.length) await this.setAreas(ctx, created.id, m.areas);
     }
     for (const m of maps) if (m.parentId && ids.has(m.parentId)) await this.updateMap(ctx, ids.get(m.id)!, { parentId: ids.get(m.parentId) });
     for (const t of file.tokens ?? [])

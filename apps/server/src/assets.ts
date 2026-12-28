@@ -58,6 +58,12 @@ export class Assets {
     if (!row?.mime.startsWith('audio/')) throw new HttpError(400, 'Upload the audio file first, then make a track from its id');
   }
 
+  /** Checks that `id` is a picture uploaded to this campaign. */
+  async requireImage(ctx: Ctx, id: unknown) {
+    const row = typeof id === 'string' ? await this.db.get<{ mime: string }>('SELECT mime FROM assets WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]) : undefined;
+    if (!row?.mime.startsWith('image/')) throw new HttpError(400, 'Upload the picture first, then give the tile its id');
+  }
+
   /** Deletes a file without the permission check, for when the thing that used it is deleted. */
   async discard(campaignId: string, id: string) {
     if (!await this.db.get('SELECT id FROM assets WHERE id = ? AND campaign_id = ?', [id, campaignId])) return;

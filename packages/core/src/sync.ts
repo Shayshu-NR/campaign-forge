@@ -1,3 +1,4 @@
+import type { Area } from './terrain.js';
 import type { Calendar } from './calendar.js';
 import type { Drawing, Role } from './types.js';
 import type { TemplateField } from './template.js';
@@ -22,6 +23,8 @@ export interface SyncDoc {
   maps: {
     id: string; name: string; parentId: string | null; cols: number; rows: number; gridType: string; cellUnits: number; unitName: string;
     backgroundUrl: string | null; fogEnabled: boolean; vision: boolean; dark: boolean; walls: string[]; revealed: string[]; drawings: Drawing[];
+    /** "x,y" to a tile id. The tile set itself is managed in the app. */
+    tiles: Record<string, string>; areas: Area[];
   }[];
   tokens: {
     id: string; mapId: string; entityId: string | null; label: string; x: number; y: number; size: number; color: string; hidden: boolean;

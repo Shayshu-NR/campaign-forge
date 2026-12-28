@@ -83,6 +83,12 @@ Formula fields are worked out by the server after every change and stored in `da
 | `GET`, `POST /campaigns/:cid/maps` | List; create (`{ name, cols, rows, gridType?: "square" \| "hex", cellUnits?, unitName?, parentId?, backgroundUrl?, ambienceTrackId?, fogEnabled?, vision?, dark? }`) | GM to write |
 | `GET`, `PATCH`, `DELETE /campaigns/:cid/maps/:id` | Read, update, delete | GM to write |
 | `POST /campaigns/:cid/maps/:id/cells` | `{ layer: "revealed" \| "walls", cells: [[x, y], ...], on: true \| false }` | GM |
+| `POST /campaigns/:cid/maps/:id/tiles` | `{ tile, cells }`. Paints a tile (its id or name) onto cells; `tile: null` clears them. | GM |
+| `GET`, `POST /campaigns/:cid/maps/:id/areas`, `PATCH`, `DELETE …/areas/:area` | An area: `{ name, color?, cells, shown?, clickable?, reach?, trips?: "party" \| "anyone", actions? }`. `:area` is an id or a name. | GM |
+| `POST …/areas/:area/click` | Clicks an area. Players need it to be shown and clickable, and a token of theirs within `reach` cells when `reach` is above 0. | GM, player |
+| `POST …/areas/:area/reset` | Lets its once-only actions happen again | GM |
+| `GET`, `POST /campaigns/:cid/tiles`, `PATCH`, `DELETE …/tiles/:id` | The tile set: `{ name, color?, assetId?, blocksSight?, blocksMove? }`. `assetId` is an uploaded image. Deleting a tile clears it from every map. | GM to write |
+| `POST /campaigns/:cid/tiles/starter` | Adds a starter set (stone wall, doors, window, water, lava, pit, rubble), skipping names already taken | GM |
 | `POST /campaigns/:cid/maps/:id/drawings` | `{ kind: "freehand" \| "line" \| "rect" \| "circle" \| "text", points: [x, y, ...], color?, text? }`, in cell units | GM, player |
 | `DELETE …/maps/:id/drawings/:did`, `DELETE …/maps/:id/drawings` | Erase one drawing, or all of yours (all of them, for a GM) | GM, player |
 | `GET`, `POST /campaigns/:cid/tokens` | List (`?mapId=`); create (`{ mapId, label, x, y, entityId?, size?, color?, hidden?, imageUrl?, sight?, light?, darkvision? }`) | GM to create |
@@ -90,6 +96,20 @@ Formula fields are worked out by the server after every change and stored in `da
 | `POST /campaigns/:cid/assets` | Upload an image or audio file. The body is the file itself, with an `image/*` or `audio/*` `Content-Type`. Images: PNG, JPEG, GIF or WebP, up to 8 MB. Audio: MP3, OGG, WAV, FLAC, M4A or AAC, up to 25 MB. The type is decided from the file's contents. → `{ id, url }` | GM, player (audio: GM) |
 | `GET /campaigns/:cid/assets`, `DELETE …/assets/:id` | List, delete uploads | Member; GM to delete |
 | `GET /assets/:id` | The file. No sign-in: the address is the secret. | Anyone with the address |
+
+A map's `tiles` is an object from `"x,y"` to a tile id. A tile that blocks sight behaves like a
+wall for vision; one that blocks movement stops players moving a token onto it (game masters can
+put tokens anywhere). Players are only sent the tiles and walls in cells they have uncovered.
+
+An area's `actions` are `[{ on: "enter" | "leave" | "click", do, value?, once? }]`, run in order
+with game master authority. `do` is one of `message` and `whisper` (text for the log, or for the
+game master only; `{token}` and `{area}` are filled in), `music`, `sound`, `animation` and `tile`
+(a name; an empty `tile` clears the area's cells), `ambience`, `reveal` (lifts the fog from the
+area) and `command` (a script command with its arguments). Every trigger also raises
+`area.entered`, `area.left` or `area.clicked` with `{ area, mapId, token, party, by }`. Enter and
+leave actions run for players' tokens only unless `trips` is `"anyone"`; the events are raised
+for every token. Players are sent only the areas marked `shown`, without their actions, and only
+those areas' events. A token counts as being in the cell at its top-left corner.
 
 ### Music and ambience
 

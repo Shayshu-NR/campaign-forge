@@ -35,6 +35,16 @@ const PRELUDE = `
   const api = {
     on: (type, fn) => { subs.push([String(type), fn]); },
     command: (name, fn) => { cmds[String(name).toLowerCase()] = fn; },
+    // area('Boss room', { enter(e) {}, leave(e) {}, click(e) {} }): runs when a token walks in or out of that area, or someone clicks it.
+    area: (name, handlers) => {
+      const wanted = String(name).toLowerCase();
+      const types = { enter: 'area.entered', leave: 'area.left', click: 'area.clicked' };
+      for (const key of Object.keys(types)) {
+        const fn = handlers && handlers[key];
+        if (typeof fn !== 'function') continue;
+        subs.push([types[key], (e) => { const a = e.payload.area; if (a.name.toLowerCase() === wanted || a.id === name) fn(e); }]);
+      }
+    },
     // ability('Fireball', fn, { entity: 'Nyx' }): runs when that ability is used, by that sheet (name or id) or by anyone.
     ability: (name, fn, options) => {
       const wanted = String(name).toLowerCase();
@@ -60,6 +70,7 @@ const PRELUDE = `
       remove: (id) => call('entities.remove', { id }),
       use: (id, ability, options) => call('entities.use', { id, ability, options }),
     },
+    tiles: { list: () => call('tiles.list') },
     animations: {
       list: () => call('animations.list'),
       play: (animation, options) => call('animations.play', { animation, options }),
@@ -85,6 +96,14 @@ const PRELUDE = `
       addWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: true }),
       removeWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: false }),
       remove: (id) => call('maps.remove', { id }),
+      setTiles: (id, cells, tile) => call('maps.tiles', { id, cells, tile: tile === undefined ? null : tile }),
+      areas: (id) => call('maps.areas', { id }),
+      area: (id, name) => call('maps.areas', { id }).find((a) => a.id === name || a.name.toLowerCase() === String(name).toLowerCase()) || null,
+      addArea: (id, area) => call('maps.saveArea', { id, area }),
+      updateArea: (id, ref, area) => call('maps.saveArea', { id, ref, area }),
+      removeArea: (id, ref) => call('maps.removeArea', { id, ref }),
+      resetArea: (id, ref) => call('maps.resetArea', { id, ref }),
+      clickArea: (id, ref) => call('maps.clickArea', { id, ref }),
       draw: (id, drawing) => call('maps.draw', { id, drawing }),
       erase: (id, drawingId) => call('maps.erase', { id, drawingId }),
       distance: (id, from, to) => call('maps.distance', { id, from, to }),

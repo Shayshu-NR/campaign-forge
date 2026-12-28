@@ -161,6 +161,8 @@ export class Sync {
           if (drop.length) await e.setCells(ctx, id, layer, drop, false);
           if (add.length) await e.setCells(ctx, id, layer, add, true);
         }
+        if ((creating && next.tiles) || fields.includes('tiles')) await e.setTileMap(ctx, id, next.tiles ?? {});
+        if ((creating && next.areas) || fields.includes('areas')) await e.setAreas(ctx, id, next.areas ?? []);
         if (creating || fields.includes('drawings')) {
           const want: any[] = next.drawings ?? [];
           const have: any[] = creating ? [] : now?.drawings ?? [];

@@ -12,7 +12,7 @@ const doc: SyncDoc = {
     { id: 'e2', kind: 'npc', name: 'Sildar Hallwinter', ownerId: null, visibility: 'gm', data: {}, gmData: { secret: 'agent' }, body: '' },
     { id: 'e3', kind: 'npc', name: 'Sildar: Hallwinter!', ownerId: null, visibility: 'gm', data: {}, gmData: {}, body: '' },
   ],
-  maps: [{ id: 'm1', name: 'Cragmaw Cave', parentId: null, cols: 10, rows: 8, gridType: 'square', cellUnits: 5, unitName: 'ft', backgroundUrl: null, fogEnabled: true, vision: false, dark: false, walls: ['1,1', '1,2'], revealed: [], drawings: [] }],
+  maps: [{ id: 'm1', name: 'Cragmaw Cave', parentId: null, cols: 10, rows: 8, gridType: 'square', cellUnits: 5, unitName: 'ft', backgroundUrl: null, fogEnabled: true, vision: false, dark: false, walls: ['1,1', '1,2'], revealed: [], drawings: [], tiles: {}, areas: [] }],
   tokens: [{ id: 'k1', mapId: 'm1', entityId: 'e1', label: 'Nyx', x: 2, y: 3, size: 1, color: '#e4572e', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0 }],
   scripts: [{ id: 's1', name: 'Turn announcer', source: "on('turn.started', () => chat.send('Next!'));", enabled: true }],
   sessions: [{ id: 'x1', title: 'Session 1: The ambush', scheduledAt: Date.parse('2030-01-05T19:00:00Z'), recap: 'They were ambushed.', gmNotes: 'Goblins.', status: 'done' }],

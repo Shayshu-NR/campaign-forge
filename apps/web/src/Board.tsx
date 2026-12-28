@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
+import { areaCentre, boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
 import { api, uploadImage } from './api';
 import { AnimationLayer, setAim, useAim } from './Animations';
 import { useAction } from './App';
+import { AreaEditor } from './Terrain';
 import type { PanelProps } from './Campaign';
 
-type Tool = 'move' | 'measure' | 'draw' | 'erase' | 'reveal' | 'hide' | 'wall' | 'unwall';
+type Tool = 'move' | 'measure' | 'draw' | 'erase' | 'reveal' | 'hide' | 'wall' | 'unwall' | 'tile' | 'area';
 const TOOLS: { id: Tool; label: string; hint: string; gm: boolean }[] = [
   { id: 'move', label: 'Move', hint: 'Drag tokens', gm: false },
   { id: 'measure', label: 'Measure', hint: 'Drag to measure a distance', gm: false },
@@ -13,8 +14,10 @@ const TOOLS: { id: Tool; label: string; hint: string; gm: boolean }[] = [
   { id: 'erase', label: 'Erase', hint: 'Click a drawing to remove it', gm: false },
   { id: 'reveal', label: 'Reveal', hint: 'Drag to clear fog', gm: true },
   { id: 'hide', label: 'Fog', hint: 'Drag to cover cells in fog', gm: true },
-  { id: 'wall', label: 'Wall', hint: 'Drag to draw walls', gm: true },
+  { id: 'wall', label: 'Wall', hint: 'Drag to draw walls. Hold Shift to fill a rectangle.', gm: true },
   { id: 'unwall', label: 'Erase wall', hint: 'Drag to remove walls', gm: true },
+  { id: 'tile', label: 'Tiles', hint: 'Drag to paint a tile from your tile set. Hold Shift to fill a rectangle.', gm: true },
+  { id: 'area', label: 'Areas', hint: 'Drag to mark out an area that reacts to tokens and clicks. Hold Shift to fill a rectangle.', gm: true },
 ];
 const PAINT: Partial<Record<Tool, { layer: 'revealed' | 'walls'; on: boolean }>> = {
   reveal: { layer: 'revealed', on: true }, hide: { layer: 'revealed', on: false },
@@ -23,6 +26,20 @@ const PAINT: Partial<Record<Tool, { layer: 'revealed' | 'walls'; on: boolean }>>
 const SHAPES: Drawing['kind'][] = ['freehand', 'line', 'rect', 'circle', 'text'];
 const SHAPE_LABEL: Record<Drawing['kind'], string> = { freehand: 'Freehand', line: 'Line', rect: 'Box', circle: 'Circle', text: 'Text' };
 const COLORS = ['#e4572e', '#f3a712', '#5aa9a3', '#7d8cc4', '#c06c84', '#8fb339'];
+
+/** The outer edge of a set of square cells, so an area reads as one shape instead of a grid of boxes. */
+function outline(cells: string[]): string {
+  const set = new Set(cells);
+  let d = '';
+  for (const k of cells) {
+    const [x, y] = k.split(',').map(Number) as [number, number];
+    if (!set.has(cellKey(x, y - 1))) d += `M${x} ${y}h1`;
+    if (!set.has(cellKey(x, y + 1))) d += `M${x} ${y + 1}h1`;
+    if (!set.has(cellKey(x - 1, y))) d += `M${x} ${y}v1`;
+    if (!set.has(cellKey(x + 1, y))) d += `M${x + 1} ${y}v1`;
+  }
+  return d;
+}
 
 function Shape({ d, onClick }: { d: Pick<Drawing, 'kind' | 'points' | 'color' | 'text'>; onClick?: () => void }) {
   const p = d.points;
@@ -45,10 +62,15 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   const [selected, setSelected] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [paint, setPaint] = useState<Set<string> | null>(null);
+  const paintFrom = useRef({ x: 0, y: 0 });
   const [ruler, setRuler] = useState<{ from: { x: number; y: number }; to: { x: number; y: number }; live: boolean } | null>(null);
   const [shape, setShape] = useState<Drawing['kind']>('freehand');
   const [color, setColor] = useState('#f3a712');
   const [sketch, setSketch] = useState<number[] | null>(null);
+  // What the Tiles tool paints ('' erases), and which area the Areas tool is shaping.
+  const [tileId, setTileId] = useState('');
+  const [areaId, setAreaId] = useState('');
+  const [areaMode, setAreaMode] = useState<'add' | 'remove'>('add');
   const svg = useRef<SVGSVGElement>(null);
   const { error, run } = useAction();
   // An ability waiting for its target: the next click on the map chooses it.
@@ -122,7 +144,10 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
     setSelected(null);
     const c = cellOf(e);
     const { px, py } = pointAt(e);
-    if (PAINT[tool] && isGm) setPaint(new Set([cellKey(c.x, c.y)]));
+    if ((PAINT[tool] || tool === 'tile' || tool === 'area') && isGm) {
+      paintFrom.current = c;
+      setPaint(new Set([cellKey(c.x, c.y)]));
+    }
     else if (tool === 'measure') setRuler({ from: c, to: c, live: true });
     else if (tool === 'draw' && canWrite) {
       if (shape === 'text') {
@@ -138,7 +163,12 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
     const c = cellOf(e);
     if (paint) {
       const k = cellKey(c.x, c.y);
-      if (!paint.has(k)) setPaint(new Set(paint).add(k));
+      if (e.shiftKey) {
+        // With Shift held, the drag fills the whole rectangle between where it started and here.
+        const a = paintFrom.current, box = new Set<string>();
+        for (let y = Math.min(a.y, c.y); y <= Math.max(a.y, c.y); y++) for (let x = Math.min(a.x, c.x); x <= Math.max(a.x, c.x); x++) box.add(cellKey(x, y));
+        setPaint(box);
+      } else if (!paint.has(k)) setPaint(new Set(paint).add(k));
     } else if (ruler?.live) setRuler({ ...ruler, to: c });
     else if (sketch) {
       const { px, py } = pointAt(e);
@@ -149,7 +179,19 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
     if (paint) {
       const cells = [...paint];
       setPaint(null);
-      run(() => api('POST', `${base}/maps/${map.id}/cells`, { ...PAINT[tool], cells }));
+      if (tool === 'tile') run(() => api('POST', `${base}/maps/${map.id}/tiles`, { tile: snap.tiles.some((t) => t.id === tileId) ? tileId : null, cells }));
+      else if (tool === 'area') {
+        if (area) {
+          const next = new Set(area.cells);
+          for (const k of cells) areaMode === 'add' ? next.add(k) : next.delete(k);
+          run(() => api('PATCH', `${base}/maps/${map.id}/areas/${area.id}`, { cells: [...next] }));
+        } else {
+          // Painting with no area chosen starts a new one.
+          let name = 'Area 1';
+          for (let n = 2; map.areas.some((a) => a.name.toLowerCase() === name.toLowerCase()); n++) name = `Area ${n}`;
+          run(async () => setAreaId((await api('POST', `${base}/maps/${map.id}/areas`, { name, cells })).id));
+        }
+      } else run(() => api('POST', `${base}/maps/${map.id}/cells`, { ...PAINT[tool], cells }));
     } else if (ruler?.live) setRuler({ ...ruler, live: false });
     else if (sketch) {
       const points = sketch;
@@ -162,6 +204,11 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
     }
   };
 
+  const area = map.areas.find((a) => a.id === areaId);
+  const tilesById = new Map(snap.tiles.map((t) => [t.id, t]));
+  // Cells of the map grouped by the tile painted on them.
+  const tileCells = new Map<string, string[]>();
+  for (const [key, id] of Object.entries(map.tiles)) if (tilesById.has(id)) tileCells.set(id, [...(tileCells.get(id) ?? []), key]);
   const aimFrom = aiming ? tokens.find((t) => t.entityId === aim!.entityId) : undefined;
   const aimStart = aimFrom && (type === 'hex' ? cellCenter('hex', aimFrom.x, aimFrom.y) : { px: aimFrom.x + aimFrom.size / 2, py: aimFrom.y + aimFrom.size / 2 });
   const aimEnd = aimAt && cellCenter(type, aimAt.x, aimAt.y);
@@ -199,6 +246,35 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
             <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Drawing colour" />
           </>
         )}
+        {tool === 'tile' && (snap.tiles.length ? (
+          <>
+            <select value={snap.tiles.some((t) => t.id === tileId) ? tileId : ''} onChange={(e) => setTileId(e.target.value)} aria-label="Tile to paint">
+              <option value="">Erase tiles</option>
+              {[...snap.tiles].sort((a, b) => a.name.localeCompare(b.name)).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            {tilesById.get(tileId) && <span className="tile-swatch" style={{ background: tilesById.get(tileId)!.imageUrl ? `center / cover url(${tilesById.get(tileId)!.imageUrl})` : tilesById.get(tileId)!.color }} aria-hidden="true" />}
+            <a href={`#/c/${snap.campaign.id}/settings`}>Edit tiles</a>
+          </>
+        ) : (
+          <>
+            <button onClick={() => run(() => api('POST', `${base}/tiles/starter`))}>Add the starter tiles</button>
+            <a href={`#/c/${snap.campaign.id}/settings`}>Make your own</a>
+          </>
+        ))}
+        {tool === 'area' && (
+          <>
+            <select value={area ? area.id : ''} onChange={(e) => setAreaId(e.target.value)} aria-label="Area to shape">
+              <option value="">New area</option>
+              {[...map.areas].sort((a, b) => a.name.localeCompare(b.name)).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+            {area && (
+              <select value={areaMode} onChange={(e) => setAreaMode(e.target.value as 'add' | 'remove')} aria-label="What dragging does">
+                <option value="add">Drag adds cells</option>
+                <option value="remove">Drag removes cells</option>
+              </select>
+            )}
+          </>
+        )}
         {tool === 'erase' && isGm && map.drawings.length > 0 && (
           <button onClick={() => confirm('Erase every drawing on this map?') && run(() => api('DELETE', `${base}/maps/${map.id}/drawings`))}>Erase all drawings</button>
         )}
@@ -224,14 +300,34 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
             <pattern id="hatch" width="0.25" height="0.25" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="0.25" height="0.25" className="hatch-bg" /><path d="M0 0V0.25" className="hatch-line" />
             </pattern>
+            {snap.tiles.filter((t) => t.imageUrl && tileCells.has(t.id)).map((t) => (
+              <pattern key={t.id} id={`tile-${t.id}`} width="1" height="1" patternUnits="userSpaceOnUse">
+                <rect width="1" height="1" fill={t.color} /><image href={t.imageUrl!} width="1" height="1" preserveAspectRatio="xMidYMid slice" />
+              </pattern>
+            ))}
             {tokens.filter((t) => t.imageUrl).map((t) => <clipPath key={t.id} id={`clip-${t.id}`}><circle r={(t.size / 2) * 0.82} /></clipPath>)}
           </defs>
           <rect width={size.width} height={size.height} className="board-bg" />
           {map.backgroundUrl && <image href={map.backgroundUrl} width={size.width} height={size.height} preserveAspectRatio="none" />}
+          {[...tileCells].map(([id, cells]) => <path key={id} d={cellsPath(cells)} className="tile" fill={tilesById.get(id)!.imageUrl ? `url(#tile-${id})` : tilesById.get(id)!.color} />)}
           {type === 'hex' ? <path d={hexGrid} className="grid-line" /> : <rect width={size.width} height={size.height} fill="url(#grid)" />}
           <path d={cellsPath(map.walls)} className="walls" />
           {map.drawings.map((d) => <Shape key={d.id} d={d} onClick={tool === 'erase' && canErase(d) ? () => run(() => api('DELETE', `${base}/maps/${map.id}/drawings/${d.id}`)) : undefined} />)}
           {sketch && <Shape d={{ kind: shape, points: sketch, color }} />}
+          {map.areas.filter((a) => a.cells.length).map((a) => {
+            // Game masters set areas off from the editor, so a stray click on the map does nothing for them.
+            const clickable = !isGm && canWrite && a.clickable && tool === 'move' && !aiming;
+            const mid = areaCentre(a);
+            const at = cellCenter(type, mid.x, mid.y);
+            return (
+              <g key={a.id} className={`area ${a.shown ? '' : 'secret'} ${clickable ? 'clickable' : ''} ${tool === 'area' && a.id === areaId ? 'selected' : ''}`} style={{ color: a.color }}
+                onPointerDown={clickable ? (e) => { e.stopPropagation(); run(() => api('POST', `${base}/maps/${map.id}/areas/${a.id}/click`)); } : undefined}>
+                <path d={cellsPath(a.cells)} className={type === 'hex' ? '' : 'fill'}>{clickable && <title>Click to use {a.name}</title>}</path>
+                {type !== 'hex' && <path d={outline(a.cells)} className="edge" />}
+                <text x={at.px} y={at.py} dy="0.35em" fontSize="0.3">{a.name}</text>
+              </g>
+            );
+          })}
           {tokens.map((t) => {
             const pos = drag?.id === t.id ? drag : t;
             const r = t.size / 2;
@@ -285,7 +381,10 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
       </div>
       {isGm && !readOnly && (
         <div className="board-foot">
-          {sel ? <TokenEditor key={sel.id} token={sel} base={base} entities={snap.entities} showVision={map.vision} onDone={() => setSelected(null)} />
+          {tool === 'area' ? (area
+            ? <AreaEditor key={area.id} area={area} snap={snap} base={base} mapId={map.id} onGone={() => setAreaId('')} />
+            : <p className="muted grow">Drag on the map to mark out a new area (hold Shift for a rectangle), or choose one above to change it. An area can react when tokens walk in or out, or when someone clicks it.</p>)
+            : sel ? <TokenEditor key={sel.id} token={sel} base={base} entities={snap.entities} showVision={map.vision} onDone={() => setSelected(null)} />
             : <NewToken base={base} mapId={map.id} entities={snap.entities} count={tokens.length} cols={map.cols} />}
           <details className="map-admin">
             <summary>Map settings</summary>
