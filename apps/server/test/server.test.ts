@@ -518,6 +518,13 @@ describe('live updates', () => {
     expect(a.last()).toEqual(await ids(gm, player));
     b.ws.close();
     await expect.poll(a.last).toEqual(await ids(gm));
+    // A tab that goes away while its sign-in is still being checked never counts as connected.
+    const gone = new WebSocket(`${address.replace('http', 'ws')}${base}/ws`);
+    await new Promise((r) => gone.on('open', r));
+    gone.send(JSON.stringify({ token: player.token }));
+    gone.terminate();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(a.last()).toEqual(await ids(gm));
     a.ws.close();
   });
 });

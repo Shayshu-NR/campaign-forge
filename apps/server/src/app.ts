@@ -301,6 +301,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.get('/api/campaigns/:cid/ws', { websocket: true }, (socket, req) => {
     let stop: (() => void) | null = null;
     let started = false;
+    let closed = false;
     const campaignId: string = p(req).cid;
     const timer = setTimeout(() => socket.close(4401, 'No sign-in received'), 5000);
     socket.on('message', async (raw: Buffer) => {
@@ -311,6 +312,9 @@ export async function buildApp(options: AppOptions): Promise<App> {
         if (!u) throw new HttpError(401, 'Sign in to continue');
         let role = (await engine.ctxForUser(campaignId, u)).role;
         clearTimeout(timer);
+        // The tab may have gone while the sign-in was being checked. Registering it now would leave
+        // that person shown as connected, and a listener running, for good.
+        if (closed) return;
         // Each event is sent under the role the member held when it happened. Sends are chained so
         // the role lookup after a membership change cannot reorder messages.
         let chain = Promise.resolve();
@@ -337,6 +341,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
       }
     });
     socket.on('close', () => {
+      closed = true;
       clearTimeout(timer);
       stop?.();
       const sockets = present.get(campaignId);
