@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Json } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
+import { isProse, NotesView } from './Notes';
 import type { PanelProps } from './Campaign';
 
 interface Pack { id: string; name: string; description: string; license: string; attribution: string; entryCount: number; kinds: { kind: string; count: number }[] }
@@ -96,7 +97,8 @@ export function CompendiumTab({ snap, base }: PanelProps) {
             <dl className="entry-data">
               {Object.entries(entry.data ?? {}).map(([k, v]) => (
                 <div key={k} className={typeof v === 'string' && v.length > 60 || Array.isArray(v) ? 'long' : ''}>
-                  <dt>{title(k)}</dt><dd>{show(v)}</dd>
+                  <dt>{title(k)}</dt>
+                  {isProse(v) ? <dd className="prose"><NotesView body={v} entities={snap.entities} campaignId={snap.campaign.id} /></dd> : <dd>{show(v)}</dd>}
                 </div>
               ))}
             </dl>

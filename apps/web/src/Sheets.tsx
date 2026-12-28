@@ -5,7 +5,7 @@ import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
 import { TemplateEditor } from './Templates';
-import { Backlinks, Notes } from './Notes';
+import { Backlinks, isProse, LongText, Notes } from './Notes';
 
 type Row = [key: string, value: string];
 const toRows = (d: Data | undefined): Row[] => Object.entries(d ?? {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
@@ -55,8 +55,8 @@ const group = <T extends { group?: string }>(fields: T[]) => {
 };
 
 /** The template's fields as proper inputs. Formula fields show the server's value; dice fields are roll buttons. */
-function TypedFields({ template, values, derived, onChange, onRoll, readOnly }: {
-  template: Template; values: Values; derived: Data; onChange: (v: Values) => void; onRoll?: (f: TemplateField) => void; readOnly: boolean;
+function TypedFields({ template, values, derived, onChange, onRoll, readOnly, entities, campaignId }: {
+  template: Template; values: Values; derived: Data; onChange: (v: Values) => void; onRoll?: (f: TemplateField) => void; readOnly: boolean; entities: Entity[]; campaignId: string;
 }) {
   const set = (key: string, v: Json | undefined) => onChange({ ...values, [key]: v });
   const input = (f: TemplateField) => {
@@ -72,7 +72,7 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly }: 
       </select>
     );
     const textValue = v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v);
-    if (f.type === 'longtext') return <textarea rows={Math.min(14, Math.max(3, Math.ceil(textValue.length / 80)))} value={textValue} readOnly={readOnly} onChange={(e) => set(f.key, e.target.value || undefined)} />;
+    if (f.type === 'longtext') return <LongText label={f.label} value={textValue} readOnly={readOnly} onChange={(next) => set(f.key, next || undefined)} entities={entities} campaignId={campaignId} />;
     return <input value={textValue} readOnly={readOnly} onChange={(e) => set(f.key, e.target.value || undefined)} />;
   };
   return (
@@ -81,7 +81,9 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly }: 
         <fieldset className="typed" key={i}>
           {name && <legend>{name}</legend>}
           {fields.map((f) => (
-            f.type === 'dice'
+            f.type === 'longtext'
+              ? <div key={f.key} className="typed-field type-longtext">{input(f)}</div>
+              : f.type === 'dice'
               ? <div key={f.key} className="typed-field type-dice"><span>{f.label}</span>{input(f)}</div>
               : <label key={f.key} className={`typed-field type-${f.type}`}><span>{f.label}</span>{input(f)}</label>
           ))}
@@ -177,7 +179,10 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
   const template = snap.templates.find((t) => t.kind === entity.kind);
   const typedKeys = new Set(template?.fields.map((f) => f.key));
   // Abilities have their own editor, so they stay out of the free-form fields.
-  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k]) => !typedKeys.has(k) && k !== 'abilities'));
+  // Long text (a rule's description, say) is shown as a formatted document, not squeezed into a one-line field.
+  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && k !== 'abilities' && !isProse(v)));
+  const prose = (d: Data): Record<string, string> => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && k !== 'abilities' && isProse(v))) as Record<string, string>;
+  const [long, setLong] = useState(prose(entity.data));
   const typed = (d: Data): Values => Object.fromEntries(Object.entries(d).filter(([k]) => typedKeys.has(k)));
   const [values, setValues] = useState<Values>(typed(entity.data));
   const [data, setData] = useState(toRows(extras(entity.data)));
@@ -192,6 +197,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
     setKind(entity.kind);
     setValues(typed(entity.data));
     setData(toRows(extras(entity.data)));
+    setLong(prose(entity.data));
     setGmData(toRows(entity.gmData));
   }, [entity.updatedAt, template?.updatedAt]);
 
@@ -200,6 +206,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
     name, kind,
     data: {
       ...toPatch(data, extras(entity.data)),
+      ...long,
       // Typed fields: a cleared field is removed; formulas are the server's to fill in.
       ...Object.fromEntries((template?.fields ?? []).filter((f) => f.type !== 'formula' && f.type !== 'dice').map((f) => [f.key, values[f.key] ?? null])),
     },
@@ -231,9 +238,12 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
         </div>
       )}
       {template && (
-        <TypedFields template={template} values={values} derived={entity.data} onChange={setValues} readOnly={!canEdit}
+        <TypedFields template={template} values={values} derived={entity.data} onChange={setValues} readOnly={!canEdit} entities={snap.entities} campaignId={snap.campaign.id}
           onRoll={snap.role === 'spectator' ? undefined : (f) => rollAction.run(() => api('POST', `${base}/roll`, { expr: f.formula, entityId: entity.id, label: `${entity.name}: ${f.label}` }))} />
       )}
+      {Object.entries(long).map(([k, v]) => (
+        <LongText key={k} label={k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())} value={v} readOnly={!canEdit} onChange={(next) => setLong({ ...long, [k]: next })} entities={snap.entities} campaignId={snap.campaign.id} />
+      ))}
       <h3>{template ? 'Other fields' : 'Fields'}</h3>
       <p className="muted">{template ? `Anything the "${template.name}" template does not cover.` : 'Any fields your game needs.'} Number fields can be used in rolls as @name.</p>
       <Fields rows={data} onChange={setData} readOnly={!canEdit} />

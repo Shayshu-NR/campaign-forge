@@ -24,10 +24,10 @@ export function backlinks(entities: Entity[], entity: Entity): Entity[] {
   return entities.filter((e) => e.id !== entity.id && wikiLinks(e.body ?? '').some((l) => key(l.target) === key(entity.name)));
 }
 
-export type Inline = { type: 'text' | 'bold' | 'italic' | 'code'; text: string } | { type: 'wiki'; target: string; text: string } | { type: 'url'; href: string; text: string };
-export type Block = { type: 'heading'; level: 1 | 2 | 3; inline: Inline[] } | { type: 'paragraph'; inline: Inline[] } | { type: 'list'; ordered: boolean; items: Inline[][] } | { type: 'quote'; inline: Inline[] } | { type: 'rule' };
+export type Inline = { type: 'text' | 'bold' | 'italic' | 'strong-italic' | 'code'; text: string } | { type: 'wiki'; target: string; text: string } | { type: 'url'; href: string; text: string };
+export type Block = { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; inline: Inline[] } | { type: 'table'; head: Inline[][]; rows: Inline[][][] } | { type: 'paragraph'; inline: Inline[] } | { type: 'list'; ordered: boolean; items: Inline[][] } | { type: 'quote'; inline: Inline[] } | { type: 'rule' };
 
-const INLINE = /\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')\]]+)/g;
+const INLINE = /\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|\*\*\*([^*]+)\*\*\*|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')\]]+)/g;
 
 export function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
@@ -35,15 +35,16 @@ export function parseInline(text: string): Inline[] {
   for (const m of text.matchAll(INLINE)) {
     if (m.index! > last) out.push({ type: 'text', text: text.slice(last, m.index) });
     if (m[1] !== undefined) out.push({ type: 'wiki', target: m[1].trim(), text: (m[2] ?? m[1]).trim() });
-    else if (m[3] !== undefined) out.push({ type: 'bold', text: m[3] });
-    else if (m[4] !== undefined) out.push({ type: 'italic', text: m[4] });
-    else if (m[5] !== undefined) out.push({ type: 'code', text: m[5] });
-    else if (m[6] !== undefined) out.push({ type: 'url', href: m[7]!, text: m[6] });
+    else if (m[3] !== undefined) out.push({ type: 'strong-italic', text: m[3] });
+    else if (m[4] !== undefined) out.push({ type: 'bold', text: m[4] });
+    else if (m[5] !== undefined) out.push({ type: 'italic', text: m[5] });
+    else if (m[6] !== undefined) out.push({ type: 'code', text: m[6] });
+    else if (m[7] !== undefined) out.push({ type: 'url', href: m[8]!, text: m[7] });
     else {
       // A full stop or comma right after an address belongs to the sentence, not the address.
-      const href = m[8]!.replace(/[.,;:!?]+$/, '');
+      const href = m[9]!.replace(/[.,;:!?]+$/, '');
       out.push({ type: 'url', href, text: href });
-      if (href.length < m[8]!.length) out.push({ type: 'text', text: m[8]!.slice(href.length) });
+      if (href.length < m[9]!.length) out.push({ type: 'text', text: m[9]!.slice(href.length) });
     }
     last = m.index! + m[0].length;
   }
@@ -55,21 +56,43 @@ export function parseInline(text: string): Inline[] {
  * Turns notes into a tree of plain data. Nothing in the result is ever treated as HTML, and the
  * only links are wiki links and http(s) addresses, so notes cannot carry scripts.
  */
+/** The cells of a table row: "| a | b |" gives ["a", "b"]. */
+const cells = (line: string) => line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+const DIVIDER = /^\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?$/;
+
 export function parseNotes(body: string): Block[] {
   const blocks: Block[] = [];
   let paragraph: string[] = [];
+  // Whether the table at the end of `blocks` is still taking rows.
+  let open = false;
   const flush = () => {
     if (paragraph.length) blocks.push({ type: 'paragraph', inline: parseInline(paragraph.join(' ')) });
     paragraph = [];
   };
-  for (const raw of body.replace(/\r\n?/g, '\n').split('\n')) {
-    const line = raw.trim();
-    const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n]!.trim();
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     const item = /^([-*]|\d+[.)])\s+(.*)$/.exec(line);
-    if (!line) flush();
-    else if (heading) {
+    const last = blocks[blocks.length - 1];
+    // Some sources put a blank line between every row of a table, so rows are matched across them.
+    const next = () => { let m = n + 1; while (m < lines.length && !lines[m]!.trim()) m++; return m; };
+    const isRow = (l: string | undefined) => !!l && l.trim().startsWith('|');
+    if (!line) {
+      if (!(last?.type === 'table' && !paragraph.length && isRow(lines[next()]))) { flush(); if (last?.type === 'table') open = false; }
+    } else if (line.includes('|') && DIVIDER.test(lines[next()]?.trim() ?? '') && lines[next()]!.includes('|') && (isRow(line) || next() === n + 1)) {
+      // A header row followed by a row of dashes starts a table; the rows after it belong to it.
       flush();
-      blocks.push({ type: 'heading', level: heading[1]!.length as 1 | 2 | 3, inline: parseInline(heading[2]!) });
+      blocks.push({ type: 'table', head: cells(line).map(parseInline), rows: [] });
+      open = true;
+      n = next();
+    } else if (last?.type === 'table' && open && !paragraph.length && line.includes('|')) {
+      const row = cells(line).map(parseInline);
+      // Short rows are padded and long ones trimmed, so every row has the header's columns.
+      last.rows.push(last.head.map((_, i) => row[i] ?? []));
+    } else if (heading) {
+      flush();
+      blocks.push({ type: 'heading', level: heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, inline: parseInline(heading[2]!) });
     } else if (/^(-{3,}|\*{3,})$/.test(line)) {
       flush();
       blocks.push({ type: 'rule' });

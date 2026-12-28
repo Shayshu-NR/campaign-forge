@@ -439,3 +439,14 @@ details.clock summary::-webkit-details-marker { display: none; }
 .pose-thumb { width: 32px; height: 32px; border: 1px solid var(--rule); border-radius: 3px; background-repeat: no-repeat; background-position: 0 0; image-rendering: pixelated; background-color: var(--board); }
 @media (prefers-reduced-motion: reduce) { .sprite image { animation: none !important; } }
 .sprite-hit { fill: transparent; stroke: none; }
+
+/* Formatted long text: rules, spells and other prose */
+.notes h5 { margin: 1em 0 0.25em; font-size: 1em; }
+.table-scroll { overflow-x: auto; margin: 0 0 0.9em; }
+.notes table { border-collapse: collapse; font-size: 0.95em; }
+.notes th, .notes td { text-align: left; vertical-align: top; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--rule); }
+.notes th { border-bottom: 1px solid var(--ink); font-weight: 700; white-space: nowrap; }
+.entry-data dd.prose { white-space: normal; }
+.long-text { display: grid; gap: 6px; }
+.long-text-head { align-items: center; justify-content: space-between; }
+.field-label { font-size: 0.82rem; color: var(--ink-soft); }

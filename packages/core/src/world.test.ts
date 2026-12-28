@@ -55,4 +55,23 @@ describe('notes', () => {
     expect(last.filter((i: any) => i.type === 'url').map((i: any) => i.href)).toEqual(['https://example.com', 'https://example.org/x']);
     expect(JSON.stringify(last)).not.toContain('"href":"javascript');
   });
+
+  it('parses tables, deeper headings and bold italics, as rules text uses them', () => {
+    const blocks = parseNotes('#### Typical DCs\n\n| Task | DC |\n|---|:-:|\n| Very easy | 5 |\n| **Hard** | 20 | extra |\n| Short |\n\nAfter the table. ***Contests.*** Sometimes | a bar is just a bar.\n\n###### Small');
+    expect(blocks.map((b) => b.type)).toEqual(['heading', 'table', 'paragraph', 'heading']);
+    expect((blocks[0] as any).level).toBe(4);
+    expect((blocks[3] as any).level).toBe(6);
+    const table = blocks[1] as any;
+    expect(table.head.map((c: any) => c[0].text)).toEqual(['Task', 'DC']);
+    expect(table.rows).toHaveLength(3);
+    expect(table.rows[1]).toEqual([[{ type: 'bold', text: 'Hard' }], [{ type: 'text', text: '20' }]]);
+    expect(table.rows[2]).toEqual([[{ type: 'text', text: 'Short' }], []]);
+    expect((blocks[2] as any).inline[1]).toEqual({ type: 'strong-italic', text: 'Contests.' });
+    // Blank lines between rows, as some rules text has them, do not break the table up.
+    const spaced = parseNotes('Levers\n\n| Lever | Up |\n\n|---|---|\n\n| 1 | Legs extend |\n\n| 2 | Shutter opens |\n\nAfterwards.\n\n| not | a row |');
+    expect(spaced.map((b) => b.type)).toEqual(['paragraph', 'table', 'paragraph', 'paragraph']);
+    expect((spaced[1] as any).rows).toHaveLength(2);
+    // A line of dashes under ordinary text is not a table.
+    expect(parseNotes('Just text\n---').map((b) => b.type)).toEqual(['paragraph', 'rule']);
+  });
 });

@@ -8,6 +8,7 @@ function inline(parts: Inline[], ctx: LinkContext): ReactNode[] {
   return parts.map((p, i) => {
     switch (p.type) {
       case 'bold': return <strong key={i}>{p.text}</strong>;
+      case 'strong-italic': return <strong key={i}><em>{p.text}</em></strong>;
       case 'italic': return <em key={i}>{p.text}</em>;
       case 'code': return <code key={i}>{p.text}</code>;
       case 'url': return <a key={i} href={p.href} target="_blank" rel="noreferrer noopener">{p.text}</a>;
@@ -28,7 +29,16 @@ export function NotesView({ body, ...ctx }: { body: string } & LinkContext) {
   return (
     <div className="notes">
       {parseNotes(body).map((b, i) => {
-        if (b.type === 'heading') return b.level === 1 ? <h3 key={i}>{inline(b.inline, ctx)}</h3> : <h4 key={i}>{inline(b.inline, ctx)}</h4>;
+        // Notes sit inside a page that already has its own headings, so theirs start two levels down.
+        if (b.type === 'heading') return b.level === 1 ? <h3 key={i}>{inline(b.inline, ctx)}</h3> : b.level <= 3 ? <h4 key={i}>{inline(b.inline, ctx)}</h4> : <h5 key={i}>{inline(b.inline, ctx)}</h5>;
+        if (b.type === 'table') return (
+          <div key={i} className="table-scroll">
+            <table>
+              <thead><tr>{b.head.map((c, j) => <th key={j} scope="col">{inline(c, ctx)}</th>)}</tr></thead>
+              <tbody>{b.rows.map((row, j) => <tr key={j}>{row.map((c, k) => <td key={k}>{inline(c, ctx)}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+        );
         if (b.type === 'list') {
           const items = b.items.map((item, j) => <li key={j}>{inline(item, ctx)}</li>);
           return b.ordered ? <ol key={i}>{items}</ol> : <ul key={i}>{items}</ul>;
@@ -37,6 +47,31 @@ export function NotesView({ body, ...ctx }: { body: string } & LinkContext) {
         if (b.type === 'rule') return <hr key={i} />;
         return <p key={i}>{inline(b.inline, ctx)}</p>;
       })}
+    </div>
+  );
+}
+
+/** True for text worth laying out as a document: several lines, or long enough to be prose. */
+export const isProse = (v: unknown): v is string => typeof v === 'string' && (v.includes('\n') || v.length > 120);
+
+/**
+ * A long text field: read as formatted text, and switched to a plain box to change it. The text
+ * itself is Markdown either way.
+ */
+export function LongText({ label, value, onChange, readOnly, ...ctx }: { label: string; value: string; onChange: (v: string) => void; readOnly: boolean } & LinkContext) {
+  const [editing, setEditing] = useState(false);
+  if (editing && !readOnly) return (
+    <div className="long-text">
+      <label>{label}
+        <textarea rows={Math.min(18, Math.max(4, Math.ceil(value.length / 80)))} value={value} autoFocus onChange={(e) => onChange(e.target.value)} />
+      </label>
+      <div className="row"><button type="button" onClick={() => setEditing(false)}>Show formatted</button><span className="muted">Markdown: # headings, **bold**, lists, and tables with | bars.</span></div>
+    </div>
+  );
+  return (
+    <div className="long-text">
+      <div className="row long-text-head"><span className="field-label">{label}</span>{!readOnly && <button type="button" onClick={() => setEditing(true)}>{value ? `Edit ${label.toLowerCase()}` : `Write ${label.toLowerCase()}`}</button>}</div>
+      {value ? <NotesView body={value} {...ctx} /> : <p className="muted">Nothing written.</p>}
     </div>
   );
 }
