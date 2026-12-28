@@ -64,6 +64,8 @@ receives `{ seq, type, payload, actor, ts }`; `actor.type` is `'user'`, `'script
 | `member.joined`, `member.updated` | `{ members }` |
 | `template.saved`, `template.deleted` | `{ template }`, `{ id }` |
 | `time.advanced` | `{ time, by, date }`: the clock moved `by` game minutes (negative when it went back) |
+| `ability.used` | `{ entity, ability, mapId, tokenId, from, target, roll }`: someone used an ability on a sheet |
+| `animation.played` | `{ animation, mapId, from, to, delay }`: an animation was drawn on a map |
 | `audio.changed` | `{ audio, track }`: the table's music changed. `track` is `null` when it went quiet |
 | `audio.effect` | `{ track, volume }`: a sound effect played over the music |
 | `session.started`, `session.ended`, `session.saved` | `{ session }` |
@@ -81,10 +83,12 @@ The full signatures are in [`sdk/campaign-forge.d.ts`](../sdk/campaign-forge.d.t
 | `entities` | `list(kind?)`, `get(id)`, `find(name)`, `create(input)`, `update(id, patch)`, `remove(id)` |
 | `maps` | `list()`, `get(id)`, `active()`, `create(input)`, `update(id, patch)`, `reveal(id, cells)`, `hide(id, cells)`, `addWalls(id, cells)`, `removeWalls(id, cells)`, `draw(id, drawing)`, `erase(id, drawingId?)`, `distance(id, from, to)`, `lineOfSight(id, from, to)`, `remove(id)` |
 | `tokens` | `list(mapId?)`, `get(id)`, `at(mapId, x, y)`, `create(input)`, `update(id, patch)`, `move(id, x, y)`, `remove(id)` |
+| `ability(name, handler, { entity? })` | Runs `handler` when that ability is used; with `entity`, only by that sheet |
 | `combat` | `get()`, `start(combatants)`, `update(combatants)`, `next()`, `end()` |
 | `campaign` | `get()`, `members()`, `setActiveMap(mapId)`, `me()`: who the script acts as |
 | `calendar` | `now()`, `advance({ years?, days?, hours?, minutes? })`, `set(time)` |
 | `audio` | `tracks()`, `current()`, `play(nameOrId, { volume?, fadeIn?, fadeOut?, restart? })`, `effect(nameOrId, { volume? })`: once, over the music, `stop({ fadeOut? })`, `ambience(options?)`: back to the map's own ambience |
+| `animations` | `list()`, `play(name, { from?, to?, mapId?, delay? })`: `from` and `to` are a token id or `{ x, y }`, `length(name)`: seconds |
 | `sessions` | `list()`, `current()`: the session being played, or `null` |
 | `templates` | `list()` |
 | `compendium` | `search(query, { kind?, pack?, limit? })`, `get(id)`, `find(name, kind?)`, `add(id, overrides?)`: copies an entry into the campaign as a sheet |
@@ -126,6 +130,36 @@ on('token.moved', (event) => {
 leave, in seconds; both default to the tracks' own settings, as does `volume` (0 to 1). Loop
 points belong to the track and are set in Settings. Changing the music needs game master
 permissions, so a player's script can read `audio.current()` but not play anything.
+
+### Abilities and animations
+
+A sheet's abilities are buttons on it. Clicking one raises `ability.used`, after the person has
+picked a place on the map if the ability is aimed. `ability()` listens for one by name, and its
+`entity` option ties the script to one character:
+
+```ts
+ability('Fireball', (event) => {
+  const { tokenId, target } = event.payload;
+  // From the character's token to the place they clicked.
+  animations.play('Fireball', { from: tokenId, to: target });
+  // A second effect, timed to the moment the first one lands.
+  animations.play('Shockwave', { from: target, delay: animations.length('Fireball') - 0.6 });
+}, { entity: 'Nyx' });
+```
+
+The payload carries the sheet (`entity`), the `ability` as written on the sheet, the sheet's
+token on the map on the table (`tokenId`, and its cell in `from`), the `target` cell if there is
+one, and the `roll` if the ability has dice. `entities.use(id, 'Fireball', { target })` uses an
+ability from a script, with the same result as the button.
+
+An ability can also name an animation on the sheet itself, and then it plays with no script at
+all. Use a script when you want more: several effects, damage, saving throws, music. If you do
+both, both play.
+
+Game masters make animations in Settings; `animations.play` needs one by name and at least one of
+`from` and `to`, each a token id or a cell (fractions allowed). Anyone who can write in the
+campaign can play one, so a player's script can too. When a sheet only game masters can see uses
+an ability, players' scripts and browsers get the event without `entity`.
 
 ## Scripts by players
 
@@ -181,4 +215,5 @@ tactics, install your own version of that script and pass `autoBattle: false` to
 | [`monster-chase.ts`](../examples/scripts/monster-chase.ts) | Enemy movement each round |
 | [`long-rest.ts`](../examples/scripts/long-rest.ts) | Game time: resting, healing and torches burning down |
 | [`boss-music.ts`](../examples/scripts/boss-music.ts) | Music that changes when the party walks into a room |
+| [`fireball.ts`](../examples/scripts/fireball.ts) | An ability on one character: an animation from their token to where they aim, then damage and saves |
 | [`auto-battle.ts`](../examples/scripts/auto-battle.ts) | A whole fight played by script; what the simulator uses |

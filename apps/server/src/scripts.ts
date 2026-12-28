@@ -1,3 +1,4 @@
+import { animationLength } from '@campaign-forge/core';
 import type { ScriptInfo, ScriptLog } from '@campaign-forge/core';
 import type { Compendium } from './compendium.js';
 import { viewFor, type Ctx, type Engine, type StoredEvent } from './engine.js';
@@ -229,6 +230,10 @@ export class ScriptRunner {
       case 'entities.get': return await e.entity(ctx, a.id);
       case 'entities.create': return await e.createEntity(ctx, a);
       case 'entities.update': return await e.updateEntity(ctx, a.id, a.patch ?? {});
+      case 'entities.use': return await e.useAbility(ctx, a.id, { ability: a.ability, ...(a.options ?? {}) });
+      case 'animations.list': return await e.listAnimations(ctx);
+      case 'animations.length': return animationLength((await e.animation(ctx, a.animation)).steps);
+      case 'animations.play': return await e.playAnimation(ctx, a.animation, a.options);
       case 'entities.remove': return void await e.deleteEntity(ctx, a.id);
       case 'compendium.search': return await this.needCompendium().search({ query: a.query, kind: a.kind, packId: a.pack, limit: a.limit });
       case 'compendium.get': return await this.needCompendium().entry(a.id);

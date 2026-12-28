@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
 import { api, uploadImage } from './api';
+import { AnimationLayer, setAim, useAim } from './Animations';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
 
@@ -50,6 +51,20 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   const [sketch, setSketch] = useState<number[] | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const { error, run } = useAction();
+  // An ability waiting for its target: the next click on the map chooses it.
+  const aim = useAim();
+  const aiming = !!aim && !readOnly;
+  const [aimAt, setAimAt] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    setAimAt(null);
+    if (!aiming) return;
+    // Abilities happen on the map everyone is looking at.
+    setViewId(null);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setAim(null);
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [aiming, aim?.entityId, aim?.ability]);
+
 
   const tokens = useMemo(() => snap.tokens.filter((t) => t.mapId === map?.id), [snap.tokens, map?.id]);
   // Once the server confirms a move the token state changes, and the local drag position is dropped.
@@ -147,6 +162,14 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
     }
   };
 
+  const aimFrom = aiming ? tokens.find((t) => t.entityId === aim!.entityId) : undefined;
+  const aimStart = aimFrom && (type === 'hex' ? cellCenter('hex', aimFrom.x, aimFrom.y) : { px: aimFrom.x + aimFrom.size / 2, py: aimFrom.y + aimFrom.size / 2 });
+  const aimEnd = aimAt && cellCenter(type, aimAt.x, aimAt.y);
+  const fire = (target: { x: number; y: number }) => {
+    const { entityId, ability } = aim!;
+    setAim(null);
+    run(() => api('POST', `${base}/entities/${entityId}/use`, { ability, target }));
+  };
   const sel = tokens.find((t) => t.id === selected);
   const canErase = (d: Drawing) => isGm || d.authorId === snap.me.id;
   const rulerEnds = ruler && { a: cellCenter(type, ruler.from.x, ruler.from.y), b: cellCenter(type, ruler.to.x, ruler.to.y) };
@@ -185,6 +208,12 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
         <button onClick={() => setZoom(Math.min(96, zoom + 8))} aria-label="Zoom in">+</button>
       </div>
       {error && <p className="error board-error" role="alert">{error}</p>}
+      {aiming && (
+        <p className="aim-bar" role="status">
+          <strong>{aim!.entityName}: {aim!.ability}.</strong> Click the map where it should go.
+          <button type="button" onClick={() => setAim(null)}>Cancel</button>
+        </p>
+      )}
       <div className="board-scroll">
         <svg ref={svg} className={`board tool-${tool}`} viewBox={`0 0 ${size.width} ${size.height}`} width={size.width * zoom} height={size.height * zoom}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => paint && onUp()}>
@@ -228,10 +257,21 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
               </g>
             );
           })}
+          <AnimationLayer campaignId={snap.campaign.id} mapId={map.id} />
           {/* Players get solid fog; the GM sees through it to keep working underneath. */}
           <path d={dim} className={isGm ? 'dim gm' : 'dim'} />
           <path d={unexplored} className={isGm ? 'fog gm' : 'fog'} />
           {paint && <path d={cellsPath(paint)} className="paint" />}
+          {aiming && (
+            <g className="aim">
+              {aimStart && aimEnd && <line x1={aimStart.px} y1={aimStart.py} x2={aimEnd.px} y2={aimEnd.py} />}
+              {aimAt && <path d={cellPath(type, aimAt.x, aimAt.y)} />}
+              {/* Catches the click before tokens and tools do. */}
+              <rect width={size.width} height={size.height} className="aim-catch"
+                onPointerDown={(e) => { e.stopPropagation(); fire(cellOf(e)); }}
+                onPointerMove={(e) => { const c = cellOf(e); if (c.x !== aimAt?.x || c.y !== aimAt?.y) setAimAt(c); }} />
+            </g>
+          )}
           {rulerEnds && (
             <g className="ruler">
               <line x1={rulerEnds.a.px} y1={rulerEnds.a.py} x2={rulerEnds.b.px} y2={rulerEnds.b.py} />

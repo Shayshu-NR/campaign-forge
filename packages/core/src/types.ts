@@ -1,3 +1,4 @@
+import type { Animation } from './animation.js';
 import type { NowPlaying, Track } from './audio.js';
 import type { Calendar } from './calendar.js';
 import type { Template } from './template.js';
@@ -208,6 +209,7 @@ export interface Snapshot {
   sessions: Session[];
   /** Game masters get every track; everyone else only the one that is playing. */
   tracks: Track[];
+  animations: Animation[];
   maps: GridMap[];
   tokens: Token[];
   combat: Combat;

@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  applyEvent, calendarError, MAX_FADE_SECONDS, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
-  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track,
+  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
 import { HttpError, int, newId, num, obj, oneOf, str } from './util.js';
@@ -141,6 +141,7 @@ const publicSession = ({ gmNotes: _prep, ...rest }: Session): Session => rest;
 
 const MAX_DATA_BYTES = 100_000;
 const MAX_TRACKS = 200;
+const MAX_ANIMATIONS = 200;
 const MAX_CASCADE = 500;
 const HISTORY_KEEP = 100;
 const REPLAY_MAX_EVENTS = 5000;
@@ -165,6 +166,7 @@ const trackFromRow = (r: any): Track => ({
   volume: Number(r.volume), loop: !!r.looping, loopStart: Number(r.loop_start), loopEnd: r.loop_end === null ? null : Number(r.loop_end),
   fadeIn: Number(r.fade_in), fadeOut: Number(r.fade_out),
 });
+const animationFromRow = (r: any): Animation => ({ id: r.id, campaignId: r.campaign_id, name: r.name, steps: JSON.parse(r.steps), sound: r.sound ?? '' });
 /** A number of seconds or a volume, within bounds. */
 function within(value: unknown, name: string, min: number, max: number): number {
   const n = num(value, name);
@@ -430,7 +432,7 @@ export class Engine {
     const end = to > 0 ? Math.min(to, lastSeq) : lastSeq;
     let start: Snapshot = {
       campaign: { ...await this.campaign(ctx.campaignId, false), activeMapId: null, time: 0 }, role: 'gm', me, members: await this.members(ctx.campaignId),
-      entities: [], templates: [], sessions: [], tracks: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
+      entities: [], templates: [], sessions: [], tracks: [], animations: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
     };
     const events: GameEvent[] = [];
     for (let after = 0; after < end;) {
@@ -561,7 +563,7 @@ export class Engine {
     return {
       campaign, role: ctx.role, me, members: await this.members(ctx.campaignId),
       entities: await this.listEntities(ctx), templates: await this.listTemplates(ctx), sessions: await this.listSessions(ctx),
-      tracks: await this.listTracks(ctx), maps, tokens,
+      tracks: await this.listTracks(ctx), animations: await this.listAnimations(ctx), maps, tokens,
       combat: isGm ? combat : publicCombat(combat),
       log: logRows.reverse().map(eventFromRow).map((e) => viewFor(e, ctx.role, ctx.userId)).filter((e): e is GameEvent => !!e),
       lastSeq,
@@ -1257,6 +1259,134 @@ export class Engine {
     return exists ? await this.playTrack(ctx, map!.ambienceTrackId, options) : await this.stopAudio(ctx, options);
   }
 
+  // ---- animations and abilities ----------------------------------------------------------
+
+  async listAnimations(ctx: Ctx): Promise<Animation[]> {
+    return (await this.db.all('SELECT * FROM animations WHERE campaign_id = ? ORDER BY name', [ctx.campaignId]) as any[]).map(animationFromRow);
+  }
+
+  /** Finds an animation by id or, failing that, by name (ignoring case). */
+  async animation(ctx: Ctx, ref: unknown): Promise<Animation> {
+    const wanted = str(ref, 'animation', 120);
+    const all = await this.listAnimations(ctx);
+    const found = all.find((a) => a.id === wanted) ?? all.find((a) => a.name.toLowerCase() === wanted.toLowerCase());
+    if (!found) throw new HttpError(404, `There is no animation called "${wanted}"`);
+    return found;
+  }
+
+  async saveAnimation(ctx: Ctx, input: any, id?: string): Promise<Animation> {
+    this.gm(ctx);
+    const before = id ? await this.animation(ctx, id) : null;
+    const given = obj(input, 'animation');
+    let steps = before?.steps ?? [];
+    if (given.steps !== undefined || !before) {
+      try {
+        steps = parseSteps(given.steps);
+      } catch (err) {
+        throw new HttpError(400, (err as Error).message);
+      }
+    }
+    const animation: Animation = {
+      id: before?.id ?? newId(), campaignId: ctx.campaignId, steps,
+      name: given.name === undefined && before ? before.name : str(given.name, 'name', 60),
+      sound: given.sound === undefined ? before?.sound ?? '' : str(given.sound ?? '', 'sound', 80, 0),
+    };
+    const all = await this.listAnimations(ctx);
+    // Abilities and scripts refer to animations by name, so names are unique.
+    if (all.some((a) => a.id !== animation.id && a.name.toLowerCase() === animation.name.toLowerCase())) throw new HttpError(400, `There is already an animation called "${animation.name}"`);
+    if (!before && all.length >= MAX_ANIMATIONS) throw new HttpError(400, `A campaign can hold ${MAX_ANIMATIONS} animations. Delete some first.`);
+    await this.upsert('animations', { id: animation.id, campaign_id: animation.campaignId, name: animation.name, steps: JSON.stringify(animation.steps), sound: animation.sound, created_at: Date.now() });
+    await this.emit(ctx, 'animation.saved', { animation });
+    return animation;
+  }
+
+  async deleteAnimation(ctx: Ctx, id: string) {
+    this.gm(ctx);
+    const animation = await this.animation(ctx, id);
+    await this.db.run('DELETE FROM animations WHERE id = ?', [animation.id]);
+    await this.emit(ctx, 'animation.deleted', { id: animation.id });
+  }
+
+  /** A place on a map, in the map's drawing units: the middle of a token (given its id) or of a cell (`{ x, y }`). */
+  private async pointOn(ctx: Ctx, map: GridMap, where: unknown, name: string): Promise<{ px: number; py: number }> {
+    const tokenId = typeof where === 'string' ? where : typeof (where as any)?.tokenId === 'string' ? (where as any).tokenId : null;
+    if (tokenId) {
+      const t = await this.token(ctx, tokenId);
+      if (t.mapId !== map.id) throw new HttpError(400, `"${name}" is a token on another map`);
+      return map.gridType === 'hex' ? cellCenter('hex', t.x, t.y) : { px: t.x + t.size / 2, py: t.y + t.size / 2 };
+    }
+    const cell = obj(where, name);
+    const x = within(cell.x, `${name}.x`, -1, map.cols), y = within(cell.y, `${name}.y`, -1, map.rows);
+    return map.gridType === 'hex' ? cellCenter('hex', Math.round(x), Math.round(y)) : { px: x + 0.5, py: y + 0.5 };
+  }
+
+  /**
+   * Draws an animation on a map for everyone looking at it. `from` and `to` are each a token id
+   * or a cell `{ x, y }`; without `to`, it plays where it starts. Like a sound effect, it is a
+   * moment: nobody who arrives later sees it. `delay` holds it back by up to 10 seconds.
+   */
+  async playAnimation(ctx: Ctx, ref: unknown, input: any) {
+    this.writer(ctx);
+    const animation = await this.animation(ctx, ref);
+    const options = obj(input ?? {}, 'options');
+    const mapId = options.mapId ?? await this.activeMapId(ctx.campaignId);
+    if (!mapId) throw new HttpError(400, 'There is no map on the table to play an animation on');
+    const map = await this.map(ctx, str(mapId, 'mapId', 64));
+    if (options.from === undefined && options.to === undefined) throw new HttpError(400, 'Say where the animation goes: "from", "to", or both');
+    const from = await this.pointOn(ctx, map, options.from ?? options.to, 'from');
+    const to = options.to === undefined ? from : await this.pointOn(ctx, map, options.to, 'to');
+    // Lets a script time one effect to another, such as a blast when the projectile lands.
+    const delay = options.delay === undefined ? 0 : within(options.delay, 'delay', 0, 10);
+    await this.emit(ctx, 'animation.played', { animation, mapId: map.id, from, to, delay });
+    if (animation.sound) {
+      const row = (await this.db.all('SELECT * FROM tracks WHERE campaign_id = ?', [ctx.campaignId]) as any[]).find((r) => r.name.toLowerCase() === animation.sound.toLowerCase());
+      if (row) await this.emit(ctx, 'audio.effect', { track: trackFromRow(row), volume: null });
+    }
+    return { animation, mapId: map.id, from, to, delay };
+  }
+
+  /**
+   * Uses one of a sheet's abilities: rolls its dice, tells scripts (`ability.used`), and plays its
+   * animation from the sheet's token to the target. The sheet's owner and game masters may.
+   */
+  async useAbility(ctx: Ctx, entityId: string, input: any) {
+    this.writer(ctx);
+    const entity = await this.entity(ctx, entityId);
+    if (ctx.role !== 'gm' && entity.ownerId !== ctx.userId) throw new HttpError(403, 'You can only use the abilities of your own sheets');
+    const given = obj(input, 'ability');
+    const wanted = str(given.ability ?? given.name, 'ability', 60).toLowerCase();
+    const ability = abilitiesOf(entity.data).find((a) => a.name.toLowerCase() === wanted);
+    if (!ability) throw new HttpError(404, `${entity.name} has no ability called "${wanted}"`);
+
+    // Where it comes from: the sheet's token on the map on the table (or the one named).
+    const activeId = await this.activeMapId(ctx.campaignId);
+    const map = activeId ? (await this.listMapsRaw(ctx.campaignId)).find((m) => m.id === activeId) ?? null : null;
+    const onMap = map ? (await this.tokensOn(map.id)).filter((t) => t.entityId === entity.id) : [];
+    const token = onMap.find((t) => t.id === given.tokenId) ?? onMap[0] ?? null;
+    let target: { x: number; y: number } | null = null;
+    if (given.target !== undefined && given.target !== null) {
+      if (!map) throw new HttpError(400, 'There is no map on the table to aim at');
+      const t = obj(given.target, 'target');
+      target = { x: int(t.x, 'target.x', 0, map.cols - 1), y: int(t.y, 'target.y', 0, map.rows - 1) };
+    } else if (ability.target === 'cell') throw new HttpError(400, `Choose where ${ability.name} goes: send "target" as a cell { x, y }`);
+
+    const rolled = ability.roll ? await this.roll(ctx, ability.roll, { entityId: entity.id, label: `${entity.name}: ${ability.name}` }) : null;
+    const shared = entity.visibility === 'party';
+    if (!rolled) await this.emit(ctx, 'chat.message', { text: `${entity.name} uses ${ability.name}.` }, { audience: shared ? 'all' : 'gm' });
+    const payload = {
+      entity: { id: entity.id, name: entity.name, kind: entity.kind, ownerId: entity.ownerId }, ability,
+      mapId: map?.id ?? null, tokenId: token?.id ?? null, from: token ? { x: token.x, y: token.y } : null, target,
+      roll: rolled ? { total: rolled.total, text: rolled.text } : null,
+    };
+    // A hidden sheet acting is still seen to act, but not named.
+    await this.emit(ctx, 'ability.used', payload, shared ? { audience: 'all' } : vis({ ...payload, entity: null, tokenId: token && !token.hidden ? token.id : null }));
+    if (ability.animation && map && (token || target)) {
+      const exists = (await this.listAnimations(ctx)).some((a) => a.name.toLowerCase() === ability.animation.toLowerCase());
+      if (exists) await this.playAnimation(ctx, ability.animation, { mapId: map.id, from: token?.id ?? target, to: target ?? undefined });
+    }
+    return payload;
+  }
+
   // ---- game time ------------------------------------------------------------------------
 
   async now(campaignId: string) {
@@ -1427,6 +1557,7 @@ export class Engine {
       campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId, calendar: c.calendar, time: c.time },
       sessions: (await this.listSessions(ctx)).map(({ title, scheduledAt, recap, gmNotes, status }) => ({ title, scheduledAt, recap, gmNotes, status })),
       templates: (await this.listTemplates(ctx)).map(({ kind, name, fields }) => ({ kind, name, fields })),
+      animations: (await this.listAnimations(ctx)).map(({ name, steps, sound }) => ({ name, steps, sound })),
       // Tracks travel as settings that point at an uploaded file; the audio itself stays on the server it was uploaded to.
       tracks: (await this.listTracks(ctx)).map(({ campaignId: _c, url: _u, ...t }) => t),
       entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
@@ -1453,6 +1584,7 @@ export class Engine {
     for (const t of file.templates ?? []) await this.saveTemplate(ctx, t);
     for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
     for (const t of file.tracks ?? []) ids.set(t.id, (await this.saveTrack(ctx, t)).id);
+    for (const a of file.animations ?? []) await this.saveAnimation(ctx, a);
     const maps: any[] = file.maps ?? [];
     for (const m of maps) {
       const created = await this.createMap(ctx, { ...m, parentId: null, ambienceTrackId: ids.get(m.ambienceTrackId) ?? null });

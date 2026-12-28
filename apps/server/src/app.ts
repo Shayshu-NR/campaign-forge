@@ -144,6 +144,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.post('/api/campaigns/:cid/entities', inCampaign((ctx, req) => engine.createEntity(ctx, body(req))));
   app.get('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.entity(ctx, p(req).id)));
   app.patch('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.updateEntity(ctx, p(req).id, body(req))));
+  app.post('/api/campaigns/:cid/entities/:id/use', inCampaign((ctx, req) => engine.useAbility(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/entities/:id', done((ctx, req) => engine.deleteEntity(ctx, p(req).id)));
 
   // ---- sheet templates --------------------------------------------------------------------
@@ -173,6 +174,13 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.post('/api/campaigns/:cid/maps/:id/drawings', inCampaign((ctx, req) => engine.addDrawing(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/maps/:id/drawings', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, null)));
   app.delete('/api/campaigns/:cid/maps/:id/drawings/:did', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, p(req).did)));
+
+  // ---- animations ---------------------------------------------------------------------------
+  app.get('/api/campaigns/:cid/animations', inCampaign((ctx) => engine.listAnimations(ctx)));
+  app.post('/api/campaigns/:cid/animations', inCampaign((ctx, req) => engine.saveAnimation(ctx, body(req))));
+  app.post('/api/campaigns/:cid/animations/play', inCampaign((ctx, req) => engine.playAnimation(ctx, body(req).animation, body(req))));
+  app.patch('/api/campaigns/:cid/animations/:id', inCampaign((ctx, req) => engine.saveAnimation(ctx, body(req), p(req).id)));
+  app.delete('/api/campaigns/:cid/animations/:id', done((ctx, req) => engine.deleteAnimation(ctx, p(req).id)));
 
   // ---- music and ambience -----------------------------------------------------------------
   app.get('/api/campaigns/:cid/tracks', inCampaign((ctx) => engine.listTracks(ctx)));

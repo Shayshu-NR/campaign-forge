@@ -284,6 +284,18 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tracks ADD COLUMN kind TEXT NOT NULL DEFAULT 'music';
   `,
+  // 11: animations drawn on the map
+  `
+  CREATE TABLE animations (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    steps TEXT NOT NULL,
+    sound TEXT NOT NULL DEFAULT '',
+    created_at BIGINT NOT NULL
+  );
+  CREATE INDEX animations_campaign ON animations (campaign_id, name);
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

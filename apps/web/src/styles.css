@@ -382,3 +382,22 @@ details.clock summary::-webkit-details-marker { display: none; }
 .effect-pick { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; max-height: 160px; overflow: auto; }
 .tracks:empty { display: none; }
 .settings section > h2 + p { margin-top: 0; }
+
+/* Animations and abilities */
+.effects, .effect { pointer-events: none; }
+.aim-bar { display: flex; align-items: center; gap: 10px; margin: 0; padding: 8px 12px; background: var(--highlight); color: var(--ink); border-bottom: 1px solid var(--rule); }
+.aim line { stroke: var(--marker); stroke-width: 2; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.aim path { fill: var(--marker); opacity: 0.45; pointer-events: none; }
+.aim-catch { fill: transparent; cursor: crosshair; }
+.ability-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ability-list li { display: flex; align-items: baseline; gap: 10px; }
+.ability-list button { flex: none; font-weight: 600; }
+.ability-edit fieldset { border: 1px solid var(--rule); border-radius: 4px; padding: 10px 12px; margin: 0; }
+.ability-edit legend { padding: 0 6px; font-weight: 600; }
+.abilities { padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
+.effect-stage { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 4px; }
+.stage-mark { fill: none; stroke: var(--board-ink); stroke-width: 0.06; opacity: 0.7; }
+.stage-cross { stroke: var(--board-ink); stroke-width: 0.06; stroke-linecap: round; fill: none; opacity: 0.7; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.step { border-left: 3px solid var(--rule); padding-left: 10px; display: grid; gap: 6px; }
+.step input[type="number"] { width: 6.5em; }

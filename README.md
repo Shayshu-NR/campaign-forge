@@ -13,6 +13,10 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   points, and fade in and out per track. Sound effects play over the music without interrupting
   it. Everyone hears the same thing, and scripts can change it, for example to boss music when
   someone steps into the boss room.
+- **Abilities and animations**: give a sheet abilities, each a button. Clicking one can roll dice,
+  ask you to aim on the map, and play an animation everyone sees, such as a fireball flying from
+  your token to where it lands. Scripts can listen for an ability on one character and take it
+  from there.
 - **Roles and secrets**: game masters, players and spectators. Hidden tokens, GM-only sheets and
   secret fields are filtered on the server, so they never reach a player's browser.
 - **Sheets for anything**: characters, monsters, items, places and quests are free-form sheets.

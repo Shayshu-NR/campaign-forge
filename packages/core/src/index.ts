@@ -9,3 +9,4 @@ export * from './sync.js';
 export * from './theme.js';
 export * from './party.js';
 export * from './audio.js';
+export * from './animation.js';

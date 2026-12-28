@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { Data, Entity, Json, Template, TemplateField } from '@campaign-forge/core';
+import { abilitiesOf, MAX_ABILITIES, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
+import { setAim } from './Animations';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
@@ -90,14 +91,93 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly }: 
   );
 }
 
-export function Sheet({ entity, snap, base, onGone, onMissing }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void; onMissing?: (name: string) => void }) {
+const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '' };
+
+/** What a sheet can do: a button for each ability, and for whoever may edit the sheet, the list behind them. */
+function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; snap: PanelProps['snap']; base: string; canEdit: boolean; onAim?: () => void }) {
+  const abilities = abilitiesOf(entity.data);
+  const [rows, setRows] = useState<Ability[]>(abilities);
+  const [editing, setEditing] = useState(false);
+  const { error, busy, run } = useAction();
+  useEffect(() => setRows(abilitiesOf(entity.data)), [entity.updatedAt]);
+  const canUse = canEdit && snap.role !== 'spectator';
+  if (!abilities.length && !canEdit) return null;
+
+  const use = (a: Ability) => {
+    if (a.target !== 'cell') return void run(() => api('POST', `${base}/entities/${entity.id}/use`, { ability: a.name }));
+    // The target is chosen on the map: go there, and get this sheet out of the way.
+    setAim({ entityId: entity.id, entityName: entity.name, ability: a.name });
+    if (onAim) onAim();
+    else location.hash = `#/c/${snap.campaign.id}/table`;
+  };
+  const set = (i: number, patch: Partial<Ability>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const names = snap.animations.map((a) => a.name).sort((a, b) => a.localeCompare(b));
+
+  return (
+    <section className="abilities stack">
+      <h3>Abilities</h3>
+      {abilities.length > 0 && (
+        <ul className="ability-list">
+          {abilities.map((a) => (
+            <li key={a.name}>
+              <button type="button" disabled={!canUse || busy} onClick={() => use(a)} title={a.target === 'cell' ? 'Then click the map where it should go' : undefined}>{a.name}</button>
+              <span className="muted">{[a.roll && `Rolls ${a.roll}`, a.target === 'cell' && 'aimed on the map', a.description].filter(Boolean).join('. ')}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!abilities.length && !editing && <p className="muted">Nothing yet. An ability is a button on this sheet: using it can roll dice, play an animation on the map, and run any script that listens for it.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {canEdit && !editing && <div className="row"><button type="button" onClick={() => { setRows(abilities.length ? abilities : [NEW_ABILITY]); setEditing(true); }}>{abilities.length ? 'Edit abilities' : 'Add an ability'}</button></div>}
+      {canEdit && editing && (
+        <div className="stack ability-edit">
+          {rows.map((r, i) => (
+            <fieldset key={i} className="stack">
+              <legend>{r.name.trim() || `Ability ${i + 1}`}</legend>
+              <div className="row">
+                <label className="grow">Name<input value={r.name} maxLength={60} onChange={(e) => set(i, { name: e.target.value })} placeholder="Fireball" /></label>
+                <label>Dice to roll<input value={r.roll} maxLength={100} onChange={(e) => set(i, { roll: e.target.value })} placeholder="8d6, or leave empty" /></label>
+              </div>
+              <div className="row">
+                <label>Aimed at
+                  <select value={r.target} onChange={(e) => set(i, { target: e.target.value as Ability['target'] })}>
+                    <option value="none">Nothing</option>
+                    <option value="cell">A place on the map</option>
+                  </select>
+                </label>
+                <label>Animation
+                  <select value={r.animation} onChange={(e) => set(i, { animation: e.target.value })}>
+                    <option value="">None</option>
+                    {[...new Set([...names, ...(r.animation ? [r.animation] : [])])].map((n) => <option key={n}>{n}</option>)}
+                  </select>
+                </label>
+                <label className="grow">What it does<input value={r.description} maxLength={500} onChange={(e) => set(i, { description: e.target.value })} /></label>
+                <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove ${r.name || `ability ${i + 1}`}`}>Remove</button>
+              </div>
+            </fieldset>
+          ))}
+          {names.length === 0 && <p className="muted">There are no animations in this campaign yet. {snap.role === 'gm' ? <a href={`#/c/${snap.campaign.id}/settings`}>Make some in Settings.</a> : 'The game master makes them in Settings.'}</p>}
+          <div className="row">
+            <button type="button" className="primary" disabled={busy}
+              onClick={() => run(() => api('PATCH', `${base}/entities/${entity.id}`, { data: { abilities: rows.filter((r) => r.name.trim()).map((r) => ({ ...r, name: r.name.trim() })) } })).then((ok) => ok && setEditing(false))}>Save abilities</button>
+            <button type="button" disabled={rows.length >= MAX_ABILITIES} onClick={() => setRows([...rows, NEW_ABILITY])}>Add another</button>
+            <button type="button" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void; onMissing?: (name: string) => void; onAim?: () => void }) {
   const isGm = snap.role === 'gm';
   const canEdit = isGm || entity.ownerId === snap.me.id;
   const [name, setName] = useState(entity.name);
   const [kind, setKind] = useState(entity.kind);
   const template = snap.templates.find((t) => t.kind === entity.kind);
   const typedKeys = new Set(template?.fields.map((f) => f.key));
-  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k]) => !typedKeys.has(k)));
+  // Abilities have their own editor, so they stay out of the free-form fields.
+  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k]) => !typedKeys.has(k) && k !== 'abilities'));
   const typed = (d: Data): Values => Object.fromEntries(Object.entries(d).filter(([k]) => typedKeys.has(k)));
   const [values, setValues] = useState<Values>(typed(entity.data));
   const [data, setData] = useState(toRows(extras(entity.data)));
@@ -128,6 +208,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing }: { entity: Entit
 
   return (
     <div className="sheet stack">
+    <Abilities entity={entity} snap={snap} base={base} canEdit={canEdit} onAim={onAim} />
     <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="row">
         <label className="grow">Name<input value={name} onChange={(e) => setName(e.target.value)} readOnly={!canEdit} /></label>

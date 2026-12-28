@@ -7,6 +7,7 @@ import { CalendarSettings } from './Clock';
 
 const ROLE_LABEL = { gm: 'Game master', player: 'Player', spectator: 'Spectator' } as const;
 import { TrackSettings } from './Sound';
+import { AnimationSettings } from './Animations';
 
 export function Settings(props: PanelProps) {
   const { snap, base } = props;
@@ -52,6 +53,7 @@ export function Settings(props: PanelProps) {
         </section>
       )}
       {isGm && <TrackSettings {...props} />}
+      {isGm && <AnimationSettings {...props} />}
       <section>
         <h2>People</h2>
         {isGm && (

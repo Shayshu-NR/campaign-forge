@@ -108,7 +108,7 @@ export function SheetDrawer({ snap, base, sheetId, onClose }: PanelProps & { she
         <a href={`#/c/${snap.campaign.id}/sheets/${entity.id}`}>Open in Sheets</a>
         <button type="button" ref={close} onClick={onClose}>Close</button>
       </header>
-      <Sheet key={entity.id} entity={entity} snap={snap} base={base} onGone={onClose} />
+      <Sheet key={entity.id} entity={entity} snap={snap} base={base} onGone={onClose} onAim={onClose} />
     </aside>
   );
 }

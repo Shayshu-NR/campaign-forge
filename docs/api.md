@@ -66,6 +66,13 @@ unless noted. "GM" means a game master of the campaign; "admin" means a server a
 | `POST /packs`, `DELETE /packs/:id` | Install a pack file (`"format": "campaign-forge-pack/v1"`), remove a pack | Admin |
 | `POST /campaigns/:cid/compendium/:entryId` | Copies an entry into the campaign as a sheet. Body may override `{ name?, visibility?, ownerId?, data? }`. | GM, player |
 
+| `POST /campaigns/:cid/entities/:id/use` | `{ ability, target?: { x, y }, tokenId? }`. Uses one of the sheet's abilities: rolls its dice, raises `ability.used`, and plays its animation. | GM, the sheet's owner |
+
+A sheet's abilities are the `abilities` list in its `data`:
+`[{ name, description?, target: "none" | "cell", animation?, roll? }]`. An ability aimed at a
+`cell` needs `target`; `animation` is the name of an animation, played from the sheet's token on
+the map on the table to the target.
+
 `PATCH` on a sheet merges `data` and `gmData` key by key; a `null` value removes the key.
 Formula fields are worked out by the server after every change and stored in `data`.
 
@@ -113,6 +120,24 @@ is not stored as state, so someone who connects afterwards does not hear it.
 
 A map's `ambienceTrackId` starts that track when the map is put on the table. A map without one
 is quiet. Exports carry tracks' settings but not the audio files, which stay on the server.
+
+### Animations
+
+An animation is a list of up to 8 steps drawn on the map between a start and a target. Each step
+is `{ type, color, size, duration, at, trail, together }`: `type` is `projectile`, `beam`,
+`burst`, `ring` or `glow`; `size` is in cells and `duration` in seconds; `at` (`from` or `to`)
+places a burst, ring or glow; `together` starts the step with the one before it instead of after.
+
+| Request | What it does | Who |
+| --- | --- | --- |
+| `GET /campaigns/:cid/animations` | The campaign's animations | Member |
+| `POST /campaigns/:cid/animations`, `PATCH …/animations/:id` | `{ name, steps, sound? }`. Names are unique. `sound` is the name of a sound effect track to play with it. | GM |
+| `DELETE /campaigns/:cid/animations/:id` | Removes it | GM |
+| `POST /campaigns/:cid/animations/play` | `{ animation, from?, to?, mapId?, delay? }`. `from` and `to` are each a token id or a cell `{ x, y }`; give at least one. Plays on the map on the table unless `mapId` is given. | GM, player |
+
+Playing one sends everyone an `animation.played` event, with the points worked out in cells. Like
+a sound effect it is not stored as state, so nobody who connects afterwards sees it, and it is
+not shown in Replay.
 
 ### Play
 

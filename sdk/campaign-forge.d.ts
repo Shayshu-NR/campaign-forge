@@ -102,6 +102,12 @@ interface EventPayloads {
   'round.started': { combat: Combat; round: number };
   'turn.started': { combat: Combat; round: number; combatant: Combatant | null };
   'chat.message': { text: string };
+  /** Someone used an ability on a sheet. See `ability()` for a shorter way to listen for one. */
+  'ability.used': AbilityUse;
+  /** An animation was drawn on a map. `from` and `to` are in cells, measured to the middle of things. */
+  'animation.played': { animation: Animation; mapId: string; from: { px: number; py: number }; to: { px: number; py: number }; delay: number };
+  'animation.saved': { animation: Animation };
+  'animation.deleted': { id: string };
   'dice.rolled': RollResult & { label: string; secret: boolean };
   'member.joined': { members: { userId: string; username: string; role: string }[] };
   /** The game clock moved. `by` is in game minutes and is negative when it went back. */
@@ -140,6 +146,70 @@ interface GameEvent<P = any> { seq: number; type: string; payload: P; actor: Act
 /** Run `handler` whenever an event of this type happens. Also accepts "token.*" and "*". */
 declare function on<T extends keyof EventPayloads>(type: T, handler: (event: GameEvent<EventPayloads[T]>) => void): void;
 declare function on(type: string, handler: (event: GameEvent) => void): void;
+
+/** Something a sheet can do, listed in its `abilities` field and shown on it as a button. */
+interface Ability {
+  name: string;
+  description: string;
+  /** 'cell' means the person picks a place on the map when they use it. */
+  target: 'none' | 'cell';
+  /** The name of an animation played from the sheet's token to the target, or ''. */
+  animation: string;
+  /** Dice rolled when it is used, or ''. */
+  roll: string;
+}
+
+interface AbilityUse {
+  /** The sheet that used it. */
+  entity: { id: string; name: string; kind: string; ownerId: string | null };
+  ability: Ability;
+  /** The map on the table, or null if there is none. */
+  mapId: string | null;
+  /** The sheet's token on that map, and the cell it is in. Null if it has no token there. */
+  tokenId: string | null;
+  from: { x: number; y: number } | null;
+  /** The cell the person picked, or null if the ability has no target. */
+  target: { x: number; y: number } | null;
+  /** What the ability's dice came to, if it has any. */
+  roll: { total: number; text: string } | null;
+}
+
+/**
+ * Run `handler` whenever an ability with this name is used. With `entity` (a sheet's name or id),
+ * only when that sheet uses it: this is how you register a script to one character.
+ *
+ *     ability('Fireball', (e) => animations.play('Fireball', { from: e.payload.tokenId!, to: e.payload.target! }), { entity: 'Nyx' });
+ */
+declare function ability(name: string, handler: (event: GameEvent<AbilityUse>) => void, options?: { entity?: string }): void;
+
+interface AnimationStep {
+  type: 'projectile' | 'beam' | 'burst' | 'ring' | 'glow';
+  color: string;
+  /** In cells. */
+  size: number;
+  /** In seconds. */
+  duration: number;
+  at: 'from' | 'to';
+  trail: boolean;
+  together: boolean;
+}
+interface Animation { id: string; name: string; steps: AnimationStep[]; sound: string }
+/** A token's id, or a cell. Fractions of a cell are allowed. */
+type Place = string | { x: number; y: number };
+
+/** Animations drawn on the map for everyone looking at it. Game masters make them in Settings. */
+declare const animations: {
+  list(): Animation[];
+  /**
+   * Plays an animation by name. Give `from`, `to`, or both: something that flies goes from one to
+   * the other; with only one, everything happens there. Plays on the map on the table unless
+   * `mapId` says otherwise. `delay` holds it back by up to 10 seconds, to time it to something
+   * else. Raises `animation.played`.
+   */
+  play(animation: string, options: { from?: Place; to?: Place; mapId?: string; delay?: number }): { animation: Animation; mapId: string };
+  /** How long an animation takes from start to finish, in seconds. */
+  length(animation: string): number;
+};
 
 /** Provide a chat command. Anyone who can write in the log can run it by typing "!name arg1 arg2". */
 declare function command(
@@ -260,6 +330,8 @@ declare const entities: {
   create(input: EntityInput): Entity;
   update(id: string, patch: EntityPatch): Entity;
   remove(id: string): void;
+  /** Uses one of the sheet's abilities, as if its button had been clicked. Raises `ability.used`. */
+  use(id: string, ability: string, options?: { target?: { x: number; y: number }; tokenId?: string }): AbilityUse;
 };
 
 interface CompendiumEntry { id: string; packId: string; kind: string; name: string; summary: string; data?: Record<string, Json> }

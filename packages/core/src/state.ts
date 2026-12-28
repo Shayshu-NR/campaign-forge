@@ -1,3 +1,4 @@
+import type { Animation } from './animation.js';
 import type { Track } from './audio.js';
 import type { Template } from './template.js';
 import type { Combat, Entity, GameEvent, GridMap, Snapshot, Token } from './types.js';
@@ -58,6 +59,10 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
   } else if (domain === 'track') {
     if (p.removed || event.type === 'track.deleted') next.tracks = without(next.tracks, p.id);
     else if (p.track) next.tracks = upsert(next.tracks, p.track as Track);
+  } else if (domain === 'animation') {
+    // animation.played is a moment, drawn as it arrives; only the library is state.
+    if (event.type === 'animation.deleted') next.animations = without(next.animations, p.id);
+    else if (event.type === 'animation.saved' && p.animation) next.animations = upsert(next.animations, p.animation as Animation);
   } else if (domain === 'time') {
     if (typeof p.time === 'number') next.campaign = { ...next.campaign, time: p.time };
   } else if (domain === 'history') {

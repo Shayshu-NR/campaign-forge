@@ -35,6 +35,17 @@ const PRELUDE = `
   const api = {
     on: (type, fn) => { subs.push([String(type), fn]); },
     command: (name, fn) => { cmds[String(name).toLowerCase()] = fn; },
+    // ability('Fireball', fn, { entity: 'Nyx' }): runs when that ability is used, by that sheet (name or id) or by anyone.
+    ability: (name, fn, options) => {
+      const wanted = String(name).toLowerCase();
+      const who = options && options.entity ? String(options.entity).toLowerCase() : null;
+      subs.push(['ability.used', (e) => {
+        const p = e.payload;
+        if (p.ability.name.toLowerCase() !== wanted) return;
+        if (who && !(p.entity && (p.entity.id.toLowerCase() === who || p.entity.name.toLowerCase() === who))) return;
+        fn(e);
+      }]);
+    },
     log: (...a) => call('log', text(a)),
     roll: (expr, opts) => call('roll', { expr, opts }),
     chat: { send: (t) => call('chat.send', { text: String(t) }), whisperGm: (t) => call('chat.send', { text: String(t), gmOnly: true }) },
@@ -47,6 +58,12 @@ const PRELUDE = `
       create: (input) => call('entities.create', input),
       update: (id, patch) => call('entities.update', { id, patch }),
       remove: (id) => call('entities.remove', { id }),
+      use: (id, ability, options) => call('entities.use', { id, ability, options }),
+    },
+    animations: {
+      list: () => call('animations.list'),
+      play: (animation, options) => call('animations.play', { animation, options }),
+      length: (animation) => call('animations.length', { animation }),
     },
     compendium: {
       search: (query, options) => call('compendium.search', Object.assign({ query }, options || {})),
