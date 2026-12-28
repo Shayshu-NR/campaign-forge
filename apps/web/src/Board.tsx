@@ -5,6 +5,7 @@ import { AnimationLayer, setAim, useAim } from './Animations';
 import { useAction } from './App';
 import { AreaEditor } from './Terrain';
 import { MotionEditor, TokenPiece } from './Tokens';
+import { Modal } from './Modal';
 import type { PanelProps } from './Campaign';
 
 type Tool = 'move' | 'measure' | 'draw' | 'erase' | 'reveal' | 'hide' | 'wall' | 'unwall' | 'tile' | 'area';
@@ -61,6 +62,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   const [tool, setTool] = useState<Tool>('move');
   const [zoom, setZoom] = useState(40);
   const [selected, setSelected] = useState<string | null>(null);
+  const [settings, setSettings] = useState<'map' | 'new' | null>(null);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [paint, setPaint] = useState<Set<string> | null>(null);
   const paintFrom = useRef({ x: 0, y: 0 });
@@ -234,6 +236,12 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
         {isGm && !readOnly && map.id !== snap.campaign.activeMapId && (
           <button className="primary" onClick={() => run(() => api('PATCH', base, { activeMapId: map.id }))}>Show this map to players</button>
         )}
+        {isGm && !readOnly && (
+          <div className="tools" role="group" aria-label="Maps">
+            <button onClick={() => setSettings('map')}>Map settings</button>
+            <button onClick={() => setSettings('new')}>Add a map</button>
+          </div>
+        )}
         <div className="tools" role="toolbar" aria-label="Map tools">
           {TOOLS.filter((t) => (isGm || !t.gm) && (canWrite || t.id === 'measure' || (t.id === 'move' && !readOnly))).map((t) => (
             <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setRuler(null); }}>{t.label}</button>
@@ -391,18 +399,25 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
             : sel ? <TokenEditor key={sel.id} token={sel} base={base} entities={snap.entities} showVision={map.vision} onDone={() => setSelected(null)} />
             : <NewToken base={base} mapId={map.id} entities={snap.entities} count={tokens.length} cols={map.cols} />}
           {tool !== 'area' && sel && <MotionEditor key={`m${sel.id}`} token={sel} base={base} />}
-          <details className="map-admin">
-            <summary>Map settings</summary>
-            <MapForm key={`${map.id}:${map.ambienceTrackId}`} base={base} map={map} tracks={snap.tracks} />
-            <details>
-              <summary>Add another map</summary>
-              <MapForm base={base} parentId={map.id} tracks={snap.tracks} />
-            </details>
-            <button className="danger" onClick={() => confirm(`Delete the map "${map.name}" and its tokens?`) && run(() => api('DELETE', `${base}/maps/${map.id}`)).then(() => setViewId(null))}>
-              Delete this map
-            </button>
-          </details>
         </div>
+      )}
+      {settings && isGm && !readOnly && (
+        <Modal title={settings === 'new' ? 'Add a map' : `Settings for ${map.name}`} onClose={() => setSettings(null)}>
+          {settings === 'new' ? (
+            <MapForm base={base} parentId={map.id} tracks={snap.tracks} onDone={(id) => { setSettings(null); setViewId(id); }} />
+          ) : (
+            <>
+              <MapForm key={`${map.id}:${map.ambienceTrackId}`} base={base} map={map} tracks={snap.tracks} />
+              <section className="modal-danger">
+                <h3>Delete this map</h3>
+                <p className="muted">Removes the map with its tokens, walls, tiles and areas. Undo can bring it back.</p>
+                <button className="danger" onClick={() => confirm(`Delete the map "${map.name}" and its tokens?`) && run(() => api('DELETE', `${base}/maps/${map.id}`)).then(() => { setSettings(null); setViewId(null); })}>
+                  Delete this map
+                </button>
+              </section>
+            </>
+          )}
+        </Modal>
       )}
     </section>
   );
@@ -505,7 +520,7 @@ function TokenEditor({ token, base, entities, showVision, onDone }: { token: Tok
 }
 
 /** Creates a map, or edits `map` when one is given. */
-function MapForm({ base, map, parentId, first, tracks: allTracks = [] }: { base: string; map?: GridMap; parentId?: string; first?: boolean; tracks?: Track[] }) {
+function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }: { base: string; map?: GridMap; parentId?: string; first?: boolean; tracks?: Track[]; onDone?: (mapId: string) => void }) {
   // Sound effects play once, so only music and ambience can be a map's background.
   const tracks = allTracks.filter((t) => t.kind === 'music');
   const [name, setName] = useState(map?.name ?? '');
@@ -528,10 +543,14 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [] }: { base:
       e.preventDefault();
       setSaved(false);
       if (map) run(() => api('PATCH', `${base}/maps/${map.id}`, fields)).then(setSaved);
-      else run(() => api('POST', `${base}/maps`, { ...fields, parentId: nested ? parentId : null })).then((ok) => ok && setName(''));
+      else {
+        let made = '';
+        run(async () => { made = (await api('POST', `${base}/maps`, { ...fields, parentId: nested ? parentId : null })).id; }).then((ok) => { if (ok) { setName(''); onDone?.(made); } });
+      }
     }}>
       {first && <><h2>Put a map on the table</h2><p className="muted">A map is a grid. Add a background image if you have one, or draw walls on the blank grid.</p></>}
       <label>Map name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Goblin cave" /></label>
+      <h3>Grid</h3>
       <div className="row">
         <label>Columns<input type="number" min={1} max={200} value={cols} onChange={(e) => setCols(Number(e.target.value))} /></label>
         <label>Rows<input type="number" min={1} max={200} value={rows} onChange={(e) => setRows(Number(e.target.value))} /></label>
@@ -541,6 +560,7 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [] }: { base:
         <label>One cell is<input type="number" min={0.1} step="any" value={cellUnits} onChange={(e) => setCellUnits(Number(e.target.value))} /></label>
         <label>Unit<input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="ft" /></label>
       </div>
+      <h3>Background and sound</h3>
       <label>Background image address (optional)<input value={backgroundUrl} onChange={(e) => setBackgroundUrl(e.target.value)} placeholder="https://…" /></label>
       <div className="row"><UploadButton base={base} label="Upload a background" onUrl={setBackgroundUrl} /></div>
       <label>Ambience
@@ -550,6 +570,7 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [] }: { base:
         </select>
       </label>
       <p className="muted">Starts playing for everyone when this map is put on the table.</p>
+      <h3>What players see</h3>
       <label className="check"><input type="checkbox" checked={fogEnabled} onChange={(e) => setFog(e.target.checked)} />Fog of war: players see only cells you reveal</label>
       <label className="check"><input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />Line of sight: players see only what their tokens can see</label>
       <label className="check"><input type="checkbox" checked={dark} disabled={!vision} onChange={(e) => setDark(e.target.checked)} />Dark: tokens need light or darkvision to see</label>

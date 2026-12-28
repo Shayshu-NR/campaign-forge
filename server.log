@@ -1,0 +1,119 @@
+
+> campaign-forge@0.2.0 start /home/user/campaign-forge
+> pnpm --filter @campaign-forge/server start
+
+
+> @campaign-forge/server@0.1.0 start /home/user/campaign-forge/apps/server
+> tsx src/main.ts
+
+Installed compendium packs: dnd5e-srd 5.1-1
+{"level":30,"time":1798436711578,"pid":19206,"hostname":"vm","msg":"Server listening at http://127.0.0.1:3111"}
+{"level":30,"time":1798436711578,"pid":19206,"hostname":"vm","msg":"Server listening at http://192.0.2.2:3111"}
+{"level":30,"time":1798436719800,"pid":19206,"hostname":"vm","reqId":"req-1","req":{"method":"POST","url":"/api/auth/register","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47426},"msg":"incoming request"}
+{"level":30,"time":1798436719846,"pid":19206,"hostname":"vm","reqId":"req-1","res":{"statusCode":200},"responseTime":45.28404899999987,"msg":"request completed"}
+{"level":30,"time":1798436719854,"pid":19206,"hostname":"vm","reqId":"req-2","req":{"method":"POST","url":"/api/auth/register","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47434},"msg":"incoming request"}
+{"level":30,"time":1798436719893,"pid":19206,"hostname":"vm","reqId":"req-2","res":{"statusCode":200},"responseTime":38.97714900000028,"msg":"request completed"}
+{"level":30,"time":1798436719896,"pid":19206,"hostname":"vm","reqId":"req-3","req":{"method":"POST","url":"/api/campaigns","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47426},"msg":"incoming request"}
+{"level":30,"time":1798436719897,"pid":19206,"hostname":"vm","reqId":"req-3","res":{"statusCode":200},"responseTime":1.1307950000009441,"msg":"request completed"}
+{"level":30,"time":1798436719899,"pid":19206,"hostname":"vm","reqId":"req-4","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47434},"msg":"incoming request"}
+{"level":30,"time":1798436719901,"pid":19206,"hostname":"vm","reqId":"req-4","res":{"statusCode":200},"responseTime":1.4745079999993322,"msg":"request completed"}
+{"level":30,"time":1798436719903,"pid":19206,"hostname":"vm","reqId":"req-5","req":{"method":"POST","url":"/api/campaigns/join","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47426},"msg":"incoming request"}
+{"level":30,"time":1798436719904,"pid":19206,"hostname":"vm","reqId":"req-5","res":{"statusCode":200},"responseTime":1.5320659999997588,"msg":"request completed"}
+{"level":30,"time":1798436719906,"pid":19206,"hostname":"vm","reqId":"req-6","req":{"method":"POST","url":"/api/campaigns/1IiFNmVgHThr/maps","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47434},"msg":"incoming request"}
+{"level":30,"time":1798436719916,"pid":19206,"hostname":"vm","reqId":"req-6","res":{"statusCode":200},"responseTime":10.175795999999536,"msg":"request completed"}
+{"level":30,"time":1798436720014,"pid":19206,"hostname":"vm","reqId":"req-7","req":{"method":"GET","url":"/","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47440},"msg":"incoming request"}
+{"level":30,"time":1798436720017,"pid":19206,"hostname":"vm","reqId":"req-7","res":{"statusCode":200},"responseTime":3.426252999999633,"msg":"request completed"}
+{"level":30,"time":1798436720027,"pid":19206,"hostname":"vm","reqId":"req-8","req":{"method":"GET","url":"/assets/index-44kQJOJS.js","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47440},"msg":"incoming request"}
+{"level":30,"time":1798436720029,"pid":19206,"hostname":"vm","reqId":"req-9","req":{"method":"GET","url":"/assets/index-BCXvSDeW.css","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47448},"msg":"incoming request"}
+{"level":30,"time":1798436720032,"pid":19206,"hostname":"vm","reqId":"req-9","res":{"statusCode":200},"responseTime":2.6579860000001645,"msg":"request completed"}
+{"level":30,"time":1798436720034,"pid":19206,"hostname":"vm","reqId":"req-8","res":{"statusCode":200},"responseTime":6.38875999999982,"msg":"request completed"}
+{"level":30,"time":1798436720083,"pid":19206,"hostname":"vm","reqId":"req-a","req":{"method":"GET","url":"/api/me","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47440},"msg":"incoming request"}
+{"level":30,"time":1798436720084,"pid":19206,"hostname":"vm","reqId":"req-a","res":{"statusCode":200},"responseTime":0.6448999999993248,"msg":"request completed"}
+{"level":30,"time":1798436720086,"pid":19206,"hostname":"vm","reqId":"req-b","req":{"method":"GET","url":"/api/me/themes","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47440},"msg":"incoming request"}
+{"level":30,"time":1798436720086,"pid":19206,"hostname":"vm","reqId":"req-b","res":{"statusCode":200},"responseTime":0.5663519999998243,"msg":"request completed"}
+{"level":30,"time":1798436720087,"pid":19206,"hostname":"vm","reqId":"req-c","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47448},"msg":"incoming request"}
+{"level":30,"time":1798436720088,"pid":19206,"hostname":"vm","reqId":"req-c","res":{"statusCode":200},"responseTime":0.5700340000003052,"msg":"request completed"}
+{"level":30,"time":1798436720097,"pid":19206,"hostname":"vm","reqId":"req-d","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/ws","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47460},"msg":"incoming request"}
+{"level":30,"time":1798436720127,"pid":19206,"hostname":"vm","reqId":"req-e","req":{"method":"GET","url":"/assets/atkinson-hyperlegible-latin-400-normal-BrHNak5F.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47448},"msg":"incoming request"}
+{"level":30,"time":1798436720129,"pid":19206,"hostname":"vm","reqId":"req-f","req":{"method":"GET","url":"/assets/bricolage-grotesque-latin-wght-normal-CSj8YlpE.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47440},"msg":"incoming request"}
+{"level":30,"time":1798436720130,"pid":19206,"hostname":"vm","reqId":"req-g","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/webhooks","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47476},"msg":"incoming request"}
+{"level":30,"time":1798436720131,"pid":19206,"hostname":"vm","reqId":"req-g","res":{"statusCode":200},"responseTime":0.46552600000177335,"msg":"request completed"}
+{"level":30,"time":1798436720131,"pid":19206,"hostname":"vm","reqId":"req-e","res":{"statusCode":200},"responseTime":2.2211950000000797,"msg":"request completed"}
+{"level":30,"time":1798436720131,"pid":19206,"hostname":"vm","reqId":"req-f","res":{"statusCode":200},"responseTime":2.168470000000525,"msg":"request completed"}
+{"level":30,"time":1798436720131,"pid":19206,"hostname":"vm","reqId":"req-h","req":{"method":"GET","url":"/api/tokens","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436720132,"pid":19206,"hostname":"vm","reqId":"req-h","res":{"statusCode":200},"responseTime":0.3475990000006277,"msg":"request completed"}
+{"level":30,"time":1798436720137,"pid":19206,"hostname":"vm","reqId":"req-i","req":{"method":"GET","url":"/assets/atkinson-hyperlegible-latin-700-normal-GZI4o3u0.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436720138,"pid":19206,"hostname":"vm","reqId":"req-i","res":{"statusCode":200},"responseTime":0.7848300000005111,"msg":"request completed"}
+{"level":30,"time":1798436720141,"pid":19206,"hostname":"vm","reqId":"req-j","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/events?after=4&limit=500","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436720142,"pid":19206,"hostname":"vm","reqId":"req-j","res":{"statusCode":200},"responseTime":0.641418999999587,"msg":"request completed"}
+{"level":30,"time":1798436724339,"pid":19206,"hostname":"vm","reqId":"req-k","req":{"method":"GET","url":"/","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47502},"msg":"incoming request"}
+{"level":30,"time":1798436724340,"pid":19206,"hostname":"vm","reqId":"req-k","res":{"statusCode":200},"responseTime":1.1785449999988487,"msg":"request completed"}
+{"level":30,"time":1798436724349,"pid":19206,"hostname":"vm","reqId":"req-l","req":{"method":"GET","url":"/assets/index-44kQJOJS.js","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47502},"msg":"incoming request"}
+{"level":30,"time":1798436724350,"pid":19206,"hostname":"vm","reqId":"req-m","req":{"method":"GET","url":"/assets/index-BCXvSDeW.css","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47514},"msg":"incoming request"}
+{"level":30,"time":1798436724351,"pid":19206,"hostname":"vm","reqId":"req-m","res":{"statusCode":200},"responseTime":1.278587000000698,"msg":"request completed"}
+{"level":30,"time":1798436724353,"pid":19206,"hostname":"vm","reqId":"req-l","res":{"statusCode":200},"responseTime":3.341247000000294,"msg":"request completed"}
+{"level":30,"time":1798436724409,"pid":19206,"hostname":"vm","reqId":"req-n","req":{"method":"GET","url":"/api/me","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47514},"msg":"incoming request"}
+{"level":30,"time":1798436724410,"pid":19206,"hostname":"vm","reqId":"req-n","res":{"statusCode":200},"responseTime":0.4530219999996916,"msg":"request completed"}
+{"level":30,"time":1798436724420,"pid":19206,"hostname":"vm","reqId":"req-o","req":{"method":"GET","url":"/api/me/themes","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47514},"msg":"incoming request"}
+{"level":30,"time":1798436724421,"pid":19206,"hostname":"vm","reqId":"req-o","res":{"statusCode":200},"responseTime":0.3393739999992249,"msg":"request completed"}
+{"level":30,"time":1798436724421,"pid":19206,"hostname":"vm","reqId":"req-p","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47514},"msg":"incoming request"}
+{"level":30,"time":1798436724423,"pid":19206,"hostname":"vm","reqId":"req-p","res":{"statusCode":200},"responseTime":1.0579330000000482,"msg":"request completed"}
+{"level":30,"time":1798436724425,"pid":19206,"hostname":"vm","reqId":"req-q","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/ws","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47518},"msg":"incoming request"}
+{"level":30,"time":1798436724441,"pid":19206,"hostname":"vm","reqId":"req-r","req":{"method":"GET","url":"/assets/atkinson-hyperlegible-latin-400-normal-BrHNak5F.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47514},"msg":"incoming request"}
+{"level":30,"time":1798436724441,"pid":19206,"hostname":"vm","reqId":"req-s","req":{"method":"GET","url":"/assets/bricolage-grotesque-latin-wght-normal-CSj8YlpE.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47502},"msg":"incoming request"}
+{"level":30,"time":1798436724443,"pid":19206,"hostname":"vm","reqId":"req-t","req":{"method":"GET","url":"/api/tokens","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47524},"msg":"incoming request"}
+{"level":30,"time":1798436724443,"pid":19206,"hostname":"vm","reqId":"req-t","res":{"statusCode":200},"responseTime":0.47058300000026065,"msg":"request completed"}
+{"level":30,"time":1798436724444,"pid":19206,"hostname":"vm","reqId":"req-r","res":{"statusCode":200},"responseTime":3.1080369999999675,"msg":"request completed"}
+{"level":30,"time":1798436724444,"pid":19206,"hostname":"vm","reqId":"req-s","res":{"statusCode":200},"responseTime":3.173370000000432,"msg":"request completed"}
+{"level":30,"time":1798436724447,"pid":19206,"hostname":"vm","reqId":"req-u","req":{"method":"GET","url":"/assets/atkinson-hyperlegible-latin-700-normal-GZI4o3u0.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47502},"msg":"incoming request"}
+{"level":30,"time":1798436724448,"pid":19206,"hostname":"vm","reqId":"req-u","res":{"statusCode":200},"responseTime":0.49279999999998836,"msg":"request completed"}
+{"level":30,"time":1798436724456,"pid":19206,"hostname":"vm","reqId":"req-v","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/events?after=4&limit=500","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47502},"msg":"incoming request"}
+{"level":30,"time":1798436724456,"pid":19206,"hostname":"vm","reqId":"req-v","res":{"statusCode":200},"responseTime":0.6584579999998823,"msg":"request completed"}
+{"level":30,"time":1798436724504,"pid":19206,"hostname":"vm","reqId":"req-w","req":{"method":"GET","url":"/","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47538},"msg":"incoming request"}
+{"level":30,"time":1798436724505,"pid":19206,"hostname":"vm","reqId":"req-w","res":{"statusCode":200},"responseTime":0.6933160000007774,"msg":"request completed"}
+{"level":30,"time":1798436724514,"pid":19206,"hostname":"vm","reqId":"req-x","req":{"method":"GET","url":"/assets/index-44kQJOJS.js","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47538},"msg":"incoming request"}
+{"level":30,"time":1798436724515,"pid":19206,"hostname":"vm","reqId":"req-y","req":{"method":"GET","url":"/assets/index-BCXvSDeW.css","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47554},"msg":"incoming request"}
+{"level":30,"time":1798436724516,"pid":19206,"hostname":"vm","reqId":"req-y","res":{"statusCode":200},"responseTime":0.9966709999989689,"msg":"request completed"}
+{"level":30,"time":1798436724519,"pid":19206,"hostname":"vm","reqId":"req-x","res":{"statusCode":200},"responseTime":4.48837999999887,"msg":"request completed"}
+{"level":30,"time":1798436724567,"pid":19206,"hostname":"vm","reqId":"req-z","req":{"method":"GET","url":"/api/me","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47554},"msg":"incoming request"}
+{"level":30,"time":1798436724568,"pid":19206,"hostname":"vm","reqId":"req-z","res":{"statusCode":200},"responseTime":0.33062900000004447,"msg":"request completed"}
+{"level":30,"time":1798436724574,"pid":19206,"hostname":"vm","reqId":"req-10","req":{"method":"GET","url":"/api/me/themes","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47554},"msg":"incoming request"}
+{"level":30,"time":1798436724575,"pid":19206,"hostname":"vm","reqId":"req-10","res":{"statusCode":200},"responseTime":0.27385099999992235,"msg":"request completed"}
+{"level":30,"time":1798436724576,"pid":19206,"hostname":"vm","reqId":"req-11","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47554},"msg":"incoming request"}
+{"level":30,"time":1798436724576,"pid":19206,"hostname":"vm","reqId":"req-11","res":{"statusCode":200},"responseTime":0.5314870000001974,"msg":"request completed"}
+{"level":30,"time":1798436724580,"pid":19206,"hostname":"vm","reqId":"req-12","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/ws","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47564},"msg":"incoming request"}
+{"level":30,"time":1798436724586,"pid":19206,"hostname":"vm","reqId":"req-13","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/webhooks","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47554},"msg":"incoming request"}
+{"level":30,"time":1798436724587,"pid":19206,"hostname":"vm","reqId":"req-13","res":{"statusCode":200},"responseTime":0.2976650000000518,"msg":"request completed"}
+{"level":30,"time":1798436724587,"pid":19206,"hostname":"vm","reqId":"req-14","req":{"method":"GET","url":"/api/tokens","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47538},"msg":"incoming request"}
+{"level":30,"time":1798436724587,"pid":19206,"hostname":"vm","reqId":"req-14","res":{"statusCode":200},"responseTime":0.16607599999952072,"msg":"request completed"}
+{"level":30,"time":1798436724600,"pid":19206,"hostname":"vm","reqId":"req-15","req":{"method":"GET","url":"/assets/atkinson-hyperlegible-latin-400-normal-BrHNak5F.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47538},"msg":"incoming request"}
+{"level":30,"time":1798436724601,"pid":19206,"hostname":"vm","reqId":"req-16","req":{"method":"GET","url":"/assets/bricolage-grotesque-latin-wght-normal-CSj8YlpE.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47554},"msg":"incoming request"}
+{"level":30,"time":1798436724601,"pid":19206,"hostname":"vm","reqId":"req-17","req":{"method":"GET","url":"/assets/atkinson-hyperlegible-latin-700-normal-GZI4o3u0.woff2","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47578},"msg":"incoming request"}
+{"level":30,"time":1798436724602,"pid":19206,"hostname":"vm","reqId":"req-15","res":{"statusCode":200},"responseTime":1.3884320000015578,"msg":"request completed"}
+{"level":30,"time":1798436724602,"pid":19206,"hostname":"vm","reqId":"req-16","res":{"statusCode":200},"responseTime":0.9156689999999799,"msg":"request completed"}
+{"level":30,"time":1798436724602,"pid":19206,"hostname":"vm","reqId":"req-17","res":{"statusCode":200},"responseTime":0.8095310000007885,"msg":"request completed"}
+{"level":30,"time":1798436724608,"pid":19206,"hostname":"vm","reqId":"req-18","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/events?after=4&limit=500","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47578},"msg":"incoming request"}
+{"level":30,"time":1798436724609,"pid":19206,"hostname":"vm","reqId":"req-18","res":{"statusCode":200},"responseTime":0.3162560000000667,"msg":"request completed"}
+{"level":30,"time":1798436725785,"pid":19206,"hostname":"vm","reqId":"req-19","req":{"method":"PATCH","url":"/api/campaigns/1IiFNmVgHThr/maps/yfls5XQNJjc0","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436725786,"pid":19206,"hostname":"vm","reqId":"req-19","res":{"statusCode":200},"responseTime":1.7637699999995675,"msg":"request completed"}
+{"level":30,"time":1798436725812,"pid":19206,"hostname":"vm","reqId":"req-1a","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47426},"msg":"incoming request"}
+{"level":30,"time":1798436725813,"pid":19206,"hostname":"vm","reqId":"req-1a","res":{"statusCode":200},"responseTime":0.5920850000002247,"msg":"request completed"}
+{"level":30,"time":1798436726048,"pid":19206,"hostname":"vm","reqId":"req-1b","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/history","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436726050,"pid":19206,"hostname":"vm","reqId":"req-1b","res":{"statusCode":200},"responseTime":1.2921999999998661,"msg":"request completed"}
+{"level":30,"time":1798436726102,"pid":19206,"hostname":"vm","reqId":"req-1c","req":{"method":"POST","url":"/api/campaigns/1IiFNmVgHThr/maps","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436726103,"pid":19206,"hostname":"vm","reqId":"req-1c","res":{"statusCode":200},"responseTime":1.3027080000010756,"msg":"request completed"}
+{"level":30,"time":1798436726365,"pid":19206,"hostname":"vm","reqId":"req-1d","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/history","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436726366,"pid":19206,"hostname":"vm","reqId":"req-1d","res":{"statusCode":200},"responseTime":0.5234550000004674,"msg":"request completed"}
+{"level":30,"time":1798436726817,"pid":19206,"hostname":"vm","reqId":"req-1e","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47426},"msg":"incoming request"}
+{"level":30,"time":1798436726818,"pid":19206,"hostname":"vm","reqId":"req-1e","res":{"statusCode":200},"responseTime":0.6190559999995457,"msg":"request completed"}
+{"level":30,"time":1798436727136,"pid":19206,"hostname":"vm","reqId":"req-1f","req":{"method":"DELETE","url":"/api/campaigns/1IiFNmVgHThr/maps/_Q0JG6H6O5td","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436727138,"pid":19206,"hostname":"vm","reqId":"req-1f","res":{"statusCode":200},"responseTime":1.8506109999998444,"msg":"request completed"}
+{"level":30,"time":1798436727399,"pid":19206,"hostname":"vm","reqId":"req-1g","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr/history","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47492},"msg":"incoming request"}
+{"level":30,"time":1798436727399,"pid":19206,"hostname":"vm","reqId":"req-1g","res":{"statusCode":200},"responseTime":0.6224139999994804,"msg":"request completed"}
+{"level":30,"time":1798436727846,"pid":19206,"hostname":"vm","reqId":"req-1h","req":{"method":"GET","url":"/api/campaigns/1IiFNmVgHThr","host":"localhost:3111","remoteAddress":"127.0.0.1","remotePort":47426},"msg":"incoming request"}
+{"level":30,"time":1798436727846,"pid":19206,"hostname":"vm","reqId":"req-1h","res":{"statusCode":200},"responseTime":0.7039919999988342,"msg":"request completed"}
+/home/user/campaign-forge/apps/server:
+ ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @campaign-forge/server@0.1.0 start: `tsx src/main.ts`
+Command failed with signal "SIGTERM"
+Terminated
+ ELIFECYCLE  Command failed with exit code 143.

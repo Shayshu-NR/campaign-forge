@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
@@ -36,8 +36,46 @@ export function Settings(props: PanelProps) {
     URL.revokeObjectURL(a.href);
   });
 
+  // The headings on the page are the table of contents. They are read from the page itself, so a
+  // section that is not shown to this person is not listed either.
+  const page = useRef<HTMLElement>(null);
+  const [parts, setParts] = useState<string[]>([]);
+  const [current, setCurrent] = useState('');
+  const headings = () => [...(page.current?.querySelectorAll<HTMLElement>('section > h2') ?? [])];
+  useEffect(() => {
+    const found = headings().map((h) => h.textContent ?? '');
+    if (found.join('|') !== parts.join('|')) setParts(found);
+  });
+  const spy = () => {
+    const el = page.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + 90;
+    const hs = headings();
+    // At the very bottom the last section may be too short to reach the top, so it wins there.
+    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+    const now = atEnd ? hs.at(-1) : hs.filter((h) => h.getBoundingClientRect().top <= top).at(-1) ?? hs[0];
+    setCurrent(now?.textContent ?? '');
+  };
+  useEffect(spy, [parts.join('|')]);
+  const go = (title: string) => {
+    const h = headings().find((x) => x.textContent === title);
+    if (!h) return;
+    h.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    // Focus follows, so the keyboard and screen readers carry on from the section, not the list.
+    h.tabIndex = -1;
+    h.focus({ preventScroll: true });
+  };
+
   return (
-    <main className="settings">
+    <div className="settings-page">
+      <nav className="settings-nav" aria-label="Settings sections">
+        <ul>
+          {parts.map((title) => (
+            <li key={title}><button type="button" aria-current={current === title ? 'true' : undefined} onClick={() => go(title)}>{title}</button></li>
+          ))}
+        </ul>
+      </nav>
+    <main className="settings" ref={page} onScroll={spy}>
       {isGm && (
         <section>
           <h2>Campaign</h2>
@@ -112,5 +150,6 @@ export function Settings(props: PanelProps) {
         </section>
       )}
     </main>
+    </div>
   );
 }
