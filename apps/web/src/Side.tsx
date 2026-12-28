@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GameEvent } from '@campaign-forge/core';
+import type { Combat, GameEvent } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
@@ -57,6 +57,7 @@ export function CombatPanel({ snap, base }: PanelProps) {
     const mapId = snap.campaign.activeMapId;
     setSetup(snap.tokens.filter((t) => t.mapId === mapId).map((t) => ({ name: t.label, initiative: 10, tokenId: t.id, entityId: t.entityId, hidden: t.hidden })));
   };
+  const [hitting, setHitting] = useState<string | null>(null);
   const current = combat.combatants.find((c) => c.id === combat.currentId);
   const myTurn = !!current?.entityId && snap.entities.find((e) => e.id === current.entityId)?.ownerId === snap.me.id;
 
@@ -69,13 +70,11 @@ export function CombatPanel({ snap, base }: PanelProps) {
       {error && <p className="error" role="alert">{error}</p>}
       {combat.active ? (
         <>
+          <datalist id="damage-types">{DAMAGE_TYPES.map((t) => <option key={t} value={t} />)}</datalist>
           <ol className="order">
             {combat.combatants.map((c) => (
-              <li key={c.id} className={c.id === combat.currentId ? 'current' : ''}>
-                <span className="init">{c.initiative}</span>
-                <span>{c.name}</span>
-                {c.hidden && <span className="tag">hidden</span>}
-              </li>
+              <Fighter key={c.id} c={c} current={c.id === combat.currentId} snap={snap} base={base}
+                open={hitting === c.id} onToggle={() => setHitting(hitting === c.id ? null : c.id)} />
             ))}
           </ol>
           {!current && !isGm && <p className="muted">Something you cannot see is taking its turn.</p>}
@@ -110,6 +109,50 @@ export function CombatPanel({ snap, base }: PanelProps) {
   );
 }
 
+/**
+ * One combatant in the order. Its hit points show when its sheet is one this person can see.
+ * Game masters, and a player for their own character, can open it to deal damage or healing.
+ */
+function Fighter({ c, current, snap, base, open, onToggle }: { c: Combat['combatants'][number]; current: boolean; snap: PanelProps['snap']; base: string; open: boolean; onToggle: () => void }) {
+  const { error, busy, run } = useAction();
+  const [amount, setAmount] = useState('');
+  const [type, setType] = useState('');
+  const sheet = c.entityId ? snap.entities.find((e) => e.id === c.entityId) : undefined;
+  const rules = snap.campaign.combatRules;
+  const num = (key: string) => (key && typeof sheet?.data[key] === 'number' ? (sheet.data[key] as number) : null);
+  const hp = num(rules.hp), max = num(rules.hpMax), temp = num(rules.tempHp);
+  const may = !!sheet && (snap.role === 'gm' || (snap.role === 'player' && sheet.ownerId === snap.me.id));
+  const n = Number(amount);
+  const ready = amount.trim() !== '' && Number.isFinite(n) && n >= 0;
+  const deal = (heal: boolean) => run(() => api('POST', `${base}/damage`, { combatantId: c.id, amount: n, type: heal ? '' : type, heal })).then((ok) => ok && setAmount(''));
+  return (
+    <li className={`${current ? 'current' : ''} ${hp === 0 ? 'down' : ''}`}>
+      <span className="init">{c.initiative}</span>
+      <span className="fighter-name">{c.name}</span>
+      {c.hidden && <span className="tag">hidden</span>}
+      {hp !== null && (
+        <span className="fighter-hp" title={max !== null ? `${hp} of ${max} hit points` : `${hp} hit points`}>
+          {hp}{max !== null && <span className="muted"> / {max}</span>}{temp ? <span className="muted"> +{temp}</span> : null}
+        </span>
+      )}
+      {may && <button type="button" className="hit-toggle" aria-expanded={open} aria-label={`Damage or heal ${c.name}`} onClick={onToggle}>{open ? 'Close' : 'Hit'}</button>}
+      {may && open && (
+        <form className="hit-form" onSubmit={(e) => { e.preventDefault(); if (ready) deal(false); }}>
+          <input className="narrow" type="number" min="0" step="1" value={amount} autoFocus onChange={(e) => setAmount(e.target.value)} placeholder="0" aria-label={`Amount for ${c.name}`} />
+          <input className="grow" value={type} maxLength={30} onChange={(e) => setType(e.target.value)} placeholder="Type, e.g. fire" aria-label="Damage type" list="damage-types" />
+          <button className="danger" disabled={!ready || busy}>Damage</button>
+          <button type="button" disabled={!ready || busy} onClick={() => deal(true)}>Heal</button>
+          {hp === null && <p className="muted">This sheet has no "{rules.hp}" field, so the hit is logged but nothing is taken off.</p>}
+          {error && <p className="error" role="alert">{error}</p>}
+        </form>
+      )}
+      {!sheet && snap.role === 'gm' && open && <p className="muted">No sheet is linked to this combatant.</p>}
+    </li>
+  );
+}
+
+const DAMAGE_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
+
 const DICE = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd100'];
 
 function LogLine({ e }: { e: GameEvent }) {
@@ -120,6 +163,16 @@ function LogLine({ e }: { e: GameEvent }) {
       <li className="roll">
         {who} rolled {p.label && <em>{p.label}</em>} {p.secret && <span className="tag">secret</span>}
         <div className="roll-line"><span className="roll-detail">{p.text}</span><strong className="roll-total">{p.total}</strong></div>
+      </li>
+    );
+  }
+  if (e.type === 'damage.dealt') {
+    const p = e.payload;
+    return (
+      <li className={`hit ${p.heal ? 'heal' : ''}`}>
+        <span className="msg">{p.text}</span>
+        {typeof p.hpAfter === 'number' && p.tracked && <span className="muted"> {p.down ? 'Down.' : `Now at ${p.hpAfter}${typeof p.hpMax === 'number' ? ` of ${p.hpMax}` : ''}.`}</span>}
+        {!p.tracked && p.tracked !== undefined && <span className="muted"> Not taken off: the sheet has no hit points.</span>}
       </li>
     );
   }

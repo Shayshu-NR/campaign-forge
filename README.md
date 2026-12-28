@@ -20,6 +20,9 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
 - **A tutorial campaign**: "Start the tutorial" on your list of campaigns makes a small campaign
   to play through alone: a map with six stations that each show a feature, and guide pages for
   the rest.
+- **Damage that works itself out**: deal damage or healing from the Initiative panel or from an
+  ability, and it comes off the right sheet's hit points. Sheets carry items, and a script
+  written for an item can change the hit before it lands: armour, wards, resistances, weapons.
 - **Tokens that walk**: tokens travel smoothly to where they are moved, on every screen. Each
   token can glide, hop or blink at its own speed, and show its own picture or sprite strip for
   standing and for walking in each direction.

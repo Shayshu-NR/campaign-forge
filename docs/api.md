@@ -45,7 +45,7 @@ unless noted. "GM" means a game master of the campaign; "admin" means a server a
 | `GET /campaigns/:cid/commands` | The `!commands` that enabled scripts provide: `[{ name, script }]` | Member |
 | `POST /campaigns/tutorial` | Creates the tutorial campaign, with you as its game master | Signed in |
 | `GET /campaigns/:cid` | Snapshot: campaign, members, sheets, templates, sessions, maps, tokens, combat, log, `lastSeq` | Member |
-| `PATCH /campaigns/:cid` | `{ name?, system?, description?, activeMapId?, calendar? }` | GM |
+| `PATCH /campaigns/:cid` | `{ name?, system?, description?, activeMapId?, calendar?, combatRules? }`. `combatRules` is `{ hp, hpMax, tempHp }`: the sheet fields that damage and healing change | GM |
 | `DELETE /campaigns/:cid` | Deletes the campaign | GM |
 | `GET /campaigns/:cid/export` | The campaign as one file | GM |
 | `POST /campaigns/:cid/invite` | Replaces the invite code | GM |
@@ -68,7 +68,8 @@ unless noted. "GM" means a game master of the campaign; "admin" means a server a
 | `POST /packs`, `DELETE /packs/:id` | Install a pack file (`"format": "campaign-forge-pack/v1"`), remove a pack | Admin |
 | `POST /campaigns/:cid/compendium/:entryId` | Copies an entry into the campaign as a sheet. Body may override `{ name?, visibility?, ownerId?, data? }`. | GM, player |
 
-| `POST /campaigns/:cid/entities/:id/use` | `{ ability, target?: { x, y }, tokenId? }`. Uses one of the sheet's abilities: rolls its dice, raises `ability.used`, and plays its animation. | GM, the sheet's owner |
+| `POST /campaigns/:cid/entities/:id/use` | `{ ability, target?: { x, y }, tokenId? }`. Uses one of the sheet's abilities: rolls its dice, raises `ability.used`, and plays its animation. If the ability's `effect` is `damage` or `heal`, the roll is applied to whoever stands on the target, and the result lists the `hits`. | GM, the sheet's owner |
+| `POST /campaigns/:cid/damage` | `{ target or combatantId, amount, type?, heal? }`. Deals damage or healing to a sheet. Scripts with damage handlers may change the amount first. Returns `{ amount, original, notes, hpBefore, hpAfter, down, text }` and raises `damage.dealt` | GM; players for their own sheets |
 
 A sheet's abilities are the `abilities` list in its `data`:
 `[{ name, description?, target: "none" | "cell", animation?, roll? }]`. An ability aimed at a

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { transformSync } from 'esbuild';
 import { newQuickJSAsyncWASMModule, shouldInterruptAfterDeadline, type QuickJSAsyncWASMModule } from 'quickjs-emscripten';
 
@@ -8,13 +9,25 @@ import { newQuickJSAsyncWASMModule, shouldInterruptAfterDeadline, type QuickJSAs
  *
  * The host side is asynchronous (it talks to the database) but scripts are not: the asyncify build
  * of QuickJS suspends the whole VM while a host call is awaited, so `entities.get(id)` simply
- * returns a value. Only one VM can be suspended at a time, so runs are queued one after another.
+ * returns a value. Only one VM can be suspended at a time in one copy of QuickJS, so runs are
+ * queued one after another.
+ *
+ * Sometimes a script has to run while another is suspended: a script deals damage, and the
+ * handlers that change damage must answer before that call returns. Such a run cannot wait in the
+ * same queue, since the script at the head of it is waiting for the answer. So each level of
+ * nesting has its own copy of QuickJS and its own queue, made the first time it is needed.
  */
 
-let quickjs: QuickJSAsyncWASMModule | null = null;
-let queue: Promise<unknown> = Promise.resolve();
+interface Lane { quickjs: QuickJSAsyncWASMModule; queue: Promise<unknown> }
+const lanes: Lane[] = [];
+/** How many scripts deep the current host call is. Unset outside any script. */
+const nesting = new AsyncLocalStorage<number>();
+export const MAX_NESTING = 3;
+async function lane(depth: number): Promise<Lane> {
+  return (lanes[depth] ??= { quickjs: await newQuickJSAsyncWASMModule(), queue: Promise.resolve() });
+}
 export async function initSandbox() {
-  quickjs ??= await newQuickJSAsyncWASMModule();
+  await lane(0);
 }
 
 export const LIMITS = { timeoutMs: 1000, memoryBytes: 32 * 1024 * 1024, stackBytes: 512 * 1024 };
@@ -22,7 +35,7 @@ export const LIMITS = { timeoutMs: 1000, memoryBytes: 32 * 1024 * 1024, stackByt
 /** Builds the script-facing API on top of `__host`. Runs inside the sandbox. */
 const PRELUDE = `
 (() => {
-  const subs = [], cmds = {};
+  const subs = [], cmds = {}, filters = [];
   const host = globalThis.__host;
   delete globalThis.__host;
   const call = (op, args) => {
@@ -35,6 +48,8 @@ const PRELUDE = `
   const api = {
     on: (type, fn) => { subs.push([String(type), fn]); },
     command: (name, fn) => { cmds[String(name).toLowerCase()] = fn; },
+    // damage(fn, { item: 'Ember ward' }): runs before a hit lands, and may change it.
+    damage: (fn, options) => { if (typeof fn === 'function') filters.push([fn, options || {}]); },
     // area('Boss room', { enter(e) {}, leave(e) {}, click(e) {} }): runs when a token walks in or out of that area, or someone clicks it.
     area: (name, handlers) => {
       const wanted = String(name).toLowerCase();
@@ -141,17 +156,62 @@ const PRELUDE = `
       update: (combatants) => call('combat.update', { combatants }),
       next: () => call('combat.next'),
       end: () => call('combat.end'),
+      damage: (target, amount, options) => call('combat.damage', { target, amount, options, heal: false }),
+      heal: (target, amount, options) => call('combat.damage', { target, amount, options, heal: true }),
+      rules: () => call('combat.rules'),
     },
     state: { get: (key) => call('state.get', { key }), set: (key, value) => call('state.set', { key, value }) },
   };
   Object.assign(globalThis, api);
   globalThis.console = { log: api.log, info: api.log, warn: api.log, error: api.log };
-  globalThis.__meta = () => JSON.stringify({ subscriptions: [...new Set(subs.map((s) => s[0]))], commands: Object.keys(cmds) });
+  globalThis.__meta = () => JSON.stringify({ subscriptions: [...new Set(subs.map((s) => s[0]).concat(filters.length ? ['damage.incoming'] : []))], commands: Object.keys(cmds) });
+  // Offers a hit to each damage handler it concerns, in the order they were written, and returns what is left of it.
+  const filterHit = (hit) => {
+    const lower = (v) => String(v).toLowerCase();
+    const notes = [];
+    let amount = Number(hit.amount) || 0;
+    for (const [fn, o] of filters) {
+      // A handler is for damage unless it says otherwise: { heal: true } for healing, { heal: 'both' } for either.
+      if (o.heal === 'both' ? false : !!o.heal !== !!hit.heal) continue;
+      const dealt = o.when === 'dealt';
+      const who = dealt ? hit.source : hit.target;
+      const items = (dealt ? hit.sourceItems : hit.items) || [];
+      if (o.item && !items.some((name) => lower(name) === lower(o.item))) continue;
+      if (o.entity && !(who && (who.id === o.entity || lower(who.name) === lower(o.entity)))) continue;
+      if (o.type && lower(hit.type) !== lower(o.type)) continue;
+      const label = (reason) => String(reason || o.item || '');
+      const change = (to, reason) => {
+        to = Number(to);
+        if (!Number.isFinite(to)) throw new Error('A hit must come to a number');
+        to = Math.max(0, to);
+        if (to !== amount || reason) notes.push({ text: label(reason), from: amount, to });
+        amount = to;
+      };
+      const seen = notes.length;
+      const view = {
+        target: hit.target, source: hit.source, type: hit.type, heal: !!hit.heal, ability: hit.ability, original: hit.original,
+        items: hit.items, sourceItems: hit.sourceItems,
+        get amount() { return amount; },
+        set amount(v) { change(v, ''); },
+        reduce: (n, reason) => change(amount - Number(n), reason),
+        add: (n, reason) => change(amount + Number(n), reason),
+        multiply: (f, reason) => change(amount * Number(f), reason),
+        set: (n, reason) => change(n, reason),
+        cancel: (reason) => change(0, reason),
+      };
+      fn(view);
+      // Several changes by one handler read better as one line in the log.
+      if (notes.length - seen > 1) notes.splice(seen, notes.length - seen, { text: notes[notes.length - 1].text || notes[seen].text, from: notes[seen].from, to: amount });
+    }
+    return JSON.stringify({ amount, notes });
+  };
   globalThis.__dispatch = (kind, name, json) => {
     const p = JSON.parse(json);
     if (kind === 'command') {
       if (!cmds[name]) throw new Error('This script has no command "' + name + '"');
       cmds[name](p.args, p.ctx);
+    } else if (kind === 'filter') {
+      return filterHit(p);
     } else {
       for (const [pattern, fn] of subs) if (matches(pattern, name)) fn(p);
     }
@@ -168,7 +228,7 @@ export function compile(source: string): string {
 }
 
 export interface Invocation {
-  kind: 'event' | 'command';
+  kind: 'event' | 'command' | 'filter';
   name: string;
   payload: unknown;
 }
@@ -177,6 +237,8 @@ export interface RunResult {
   subscriptions: string[];
   commands: string[];
   error: string | null;
+  /** What a filter run answered, as JSON. */
+  output?: string;
 }
 
 /**
@@ -186,13 +248,17 @@ export interface RunResult {
 export type Host = (op: string, args: any) => unknown | Promise<unknown>;
 
 export function runScript(js: string, host: Host, invocation?: Invocation, timeoutMs = LIMITS.timeoutMs): Promise<RunResult> {
-  const run = queue.then(() => runExclusive(js, host, invocation, timeoutMs));
-  queue = run.catch(() => {});
+  const depth = nesting.getStore() ?? 0;
+  if (depth >= MAX_NESTING) return Promise.resolve({ subscriptions: [], commands: [], error: `Scripts called each other more than ${MAX_NESTING} levels deep` });
+  const run = lane(depth).then((l) => {
+    const next = l.queue.then(() => runExclusive(l.quickjs, depth, js, host, invocation, timeoutMs));
+    l.queue = next.catch(() => {});
+    return next;
+  });
   return run;
 }
 
-async function runExclusive(js: string, host: Host, invocation: Invocation | undefined, timeoutMs: number): Promise<RunResult> {
-  if (!quickjs) throw new Error('initSandbox() has not been called');
+async function runExclusive(quickjs: QuickJSAsyncWASMModule, depth: number, js: string, host: Host, invocation: Invocation | undefined, timeoutMs: number): Promise<RunResult> {
   const runtime = quickjs.newRuntime();
   runtime.setMemoryLimit(LIMITS.memoryBytes);
   runtime.setMaxStackSize(LIMITS.stackBytes);
@@ -221,7 +287,9 @@ async function runExclusive(js: string, host: Host, invocation: Invocation | und
       let reply: string;
       budget -= Date.now() - resumedAt;
       try {
-        const value = await host(vm.getString(opHandle), JSON.parse(vm.getString(argsHandle)));
+        // Anything the host starts from here knows it is one script deep, so a script it runs takes the next lane.
+        const op = vm.getString(opHandle), args = JSON.parse(vm.getString(argsHandle));
+        const value = await nesting.run(depth + 1, () => host(op, args));
         reply = JSON.stringify({ value: value === undefined ? null : value });
       } catch (err) {
         reply = JSON.stringify({ error: (err as Error).message || 'Host call failed' });
@@ -236,7 +304,7 @@ async function runExclusive(js: string, host: Host, invocation: Invocation | und
     await evaluate(js, 'script.ts');
     Object.assign(result, JSON.parse((await evaluate('__meta()', 'meta.js')) ?? '{}'));
     if (invocation) {
-      await evaluate(
+      result.output = await evaluate(
         `__dispatch(${JSON.stringify(invocation.kind)}, ${JSON.stringify(invocation.name)}, ${JSON.stringify(JSON.stringify(invocation.payload ?? null))})`,
         'dispatch.js',
       );

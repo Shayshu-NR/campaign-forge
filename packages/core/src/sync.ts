@@ -1,4 +1,5 @@
 import type { Motion } from './motion.js';
+import type { CombatRules } from './damage.js';
 import type { Area } from './terrain.js';
 import type { Calendar } from './calendar.js';
 import type { Drawing, Role } from './types.js';
@@ -18,7 +19,7 @@ export interface SyncDoc {
   seq: number;
   /** For turning owner ids into names. Read-only. */
   members: { id: string; username: string; role: Role }[];
-  campaign: { name: string; description: string; system: string; calendar: Calendar; time: number; activeMapId: string | null };
+  campaign: { name: string; description: string; system: string; calendar: Calendar; time: number; activeMapId: string | null; combatRules?: CombatRules };
   templates: { id: string; kind: string; name: string; fields: TemplateField[] }[];
   entities: { id: string; kind: string; name: string; ownerId: string | null; visibility: 'gm' | 'party'; data: Record<string, unknown>; gmData: Record<string, unknown>; body: string }[];
   maps: {

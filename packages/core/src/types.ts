@@ -2,6 +2,7 @@ import type { Animation } from './animation.js';
 import type { Area, Tile } from './terrain.js';
 import type { Motion } from './motion.js';
 import type { NowPlaying, Track } from './audio.js';
+import type { CombatRules } from './damage.js';
 import type { Calendar } from './calendar.js';
 import type { Template } from './template.js';
 /** Shared domain types. Everything here is game-system agnostic: sheets are free-form data. */
@@ -31,6 +32,8 @@ export interface Campaign {
   system: string;
   activeMapId: string | null;
   calendar: Calendar;
+  /** Which sheet fields are hit points. */
+  combatRules: CombatRules;
   /** Game time, in minutes since the start of year 1 of the calendar. */
   time: number;
   /** The music or ambience playing for everyone at the table. */

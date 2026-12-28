@@ -5,7 +5,7 @@ import { applyEvent } from './state.js';
 import { EMPTY_COMBAT, tokenVisibleToPlayers, type GameEvent, type GridMap, type Snapshot, type Token } from './types.js';
 
 const base: Snapshot = {
-  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, time: 0, audio: SILENCE },
+  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp' }, time: 0, audio: SILENCE },
   role: 'player',
   me: { id: 'u', username: 'u' },
   members: [],

@@ -132,7 +132,7 @@ export class Sync {
     };
     switch (change.type) {
       case 'campaign': {
-        const p = patch(['name', 'description', 'system', 'calendar']);
+        const p = patch(['name', 'description', 'system', 'calendar', 'combatRules']);
         if (creating || fields.includes('activeMapId')) Object.assign(p, { activeMapId: ref(next.activeMapId) });
         if (Object.keys(p).length) await e.updateCampaign(ctx, p);
         if (fields.includes('time')) await e.setTime(ctx, { time: next.time });

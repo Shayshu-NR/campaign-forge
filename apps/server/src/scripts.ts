@@ -1,5 +1,5 @@
 import { animationLength } from '@campaign-forge/core';
-import type { ScriptInfo, ScriptLog } from '@campaign-forge/core';
+import type { Hit, ScriptInfo, ScriptLog } from '@campaign-forge/core';
 import type { Compendium } from './compendium.js';
 import { viewFor, type Ctx, type Engine, type StoredEvent } from './engine.js';
 import { compile, runScript, type Invocation } from './sandbox.js';
@@ -39,6 +39,7 @@ export class ScriptRunner {
   constructor(private engine: Engine) {
     engine.scriptHook = (e) => this.onEvent(e);
     engine.commandHook = (ctx, name, args) => this.onCommand(ctx, name, args);
+    engine.damageHook = (ctx, hit) => this.onDamage(ctx, hit);
   }
 
   private get db() {
@@ -169,6 +170,29 @@ export class ScriptRunner {
     }
   }
 
+  /**
+   * Offers a hit to every script with a damage handler, in order of name, each seeing what the
+   * one before made of it. Only game masters' scripts are asked: a hit names sheets and items
+   * that a player's script has no right to see. A script that fails leaves the hit as it was.
+   */
+  private async onDamage(ctx: Ctx, hit: Hit): Promise<Hit> {
+    const scripts = (await this.enabled(ctx.campaignId)).filter((s) => s.runAs === 'gm' && s.subscriptions.includes('damage.incoming'));
+    for (const script of scripts) {
+      const runCtx = await this.ctxFor(script, ctx.depth + 1);
+      if (!runCtx) continue;
+      const out: { output?: string } = {};
+      const error = await this.execute({ ...runCtx, filtering: true }, script, { kind: 'filter', name: 'damage', payload: hit }, out);
+      if (error || !out.output) continue;
+      const answer = JSON.parse(out.output) as { amount: number; notes: { text: string; from: number; to: number }[] };
+      if (!Number.isFinite(answer.amount)) continue;
+      hit = {
+        ...hit, amount: Math.max(0, answer.amount),
+        notes: [...hit.notes, ...answer.notes.slice(0, 20).map((n) => ({ by: script.name, text: String(n.text ?? '').slice(0, 80), from: Number(n.from) || 0, to: Number(n.to) || 0 }))],
+      };
+    }
+    return hit;
+  }
+
   private async onCommand(ctx: Ctx, name: string, args: string[]): Promise<boolean> {
     const script = (await this.enabled(ctx.campaignId)).find((s) => s.commands.includes(name));
     if (!script) return false;
@@ -209,7 +233,7 @@ export class ScriptRunner {
     return { campaignId: script.campaignId, role, userId: script.authorId, depth, actor };
   }
 
-  private async execute(ctx: Ctx, script: ScriptInfo, invocation: Invocation): Promise<string | null> {
+  private async execute(ctx: Ctx, script: ScriptInfo, invocation: Invocation, out?: { output?: string }): Promise<string | null> {
     let js = this.compiled.get(script.id);
     if (!js || js.updatedAt !== script.updatedAt) {
       js = { updatedAt: script.updatedAt, js: compile(script.source) };
@@ -217,6 +241,7 @@ export class ScriptRunner {
     }
     const code = js.js;
     const result = await this.engine.holdScripts(ctx.campaignId, () => runScript(code, (op, args) => this.host(ctx, script, op, args ?? {}), invocation));
+    if (out) out.output = result.output;
     if (result.error) {
       await this.log(script, 'error', result.error);
       await this.engine.emit(ctx, 'script.error', { scriptId: script.id, name: script.name, error: result.error, trigger: invocation.name },
@@ -290,6 +315,16 @@ export class ScriptRunner {
       case 'combat.update': return await e.updateCombat(ctx, a);
       case 'combat.next': return await e.nextTurn(ctx);
       case 'combat.end': return await e.endCombat(ctx);
+      case 'combat.rules': return (await e.campaign(ctx.campaignId, false)).combatRules;
+      case 'combat.damage': {
+        // The target and the source may be given as a sheet's id or its name.
+        const sheets = await e.listEntities(ctx);
+        const find = (ref: unknown) => (typeof ref === 'string' ? sheets.find((s) => s.id === ref) ?? sheets.find((s) => s.name.toLowerCase() === ref.toLowerCase()) : undefined);
+        const target = find(a.target);
+        if (!target) throw new HttpError(404, `There is no sheet called "${a.target}" to take that`);
+        const o = a.options ?? {};
+        return await e.dealDamage(ctx, { target: target.id, amount: a.amount, heal: a.heal, type: o.type, sourceId: find(o.source)?.id, ability: o.ability });
+      }
       case 'state.get': {
         const row = await this.db.get('SELECT value FROM script_state WHERE script_id = ? AND key = ?', [script.id, String(a.key)]) as { value: string } | undefined;
         return row ? JSON.parse(row.value) : null;

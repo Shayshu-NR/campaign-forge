@@ -199,6 +199,46 @@ Game masters make animations in Settings; `animations.play` needs one by name an
 campaign can play one, so a player's script can too. When a sheet only game masters can see uses
 an ability, players' scripts and browsers get the event without `entity`.
 
+### Damage
+
+Damage and healing go through one path, whoever causes them: the Initiative panel, an ability
+whose roll is set to damage or healing, or a script. The server describes the hit, offers it to
+every damage handler, rounds what is left down, and takes it off the target's hit points.
+Temporary hit points go first, and healing stops at the maximum. Which sheet fields those are is
+set per campaign in Settings, Combat (`combat.rules()` reads them).
+
+```ts
+// Runs before a hit lands on anyone who has this item in use.
+damage((hit) => hit.reduce(3), { item: 'Dwarven plate' });
+
+// For one sheet, and one type of damage.
+damage((hit) => hit.multiply(0.5, 'fire resistance'), { entity: 'Nyx', type: 'fire' });
+
+// From the other side: what this item's bearer deals.
+damage((hit) => hit.add(2), { item: 'Flametongue', when: 'dealt' });
+```
+
+A sheet carries items in its Items section: each is another sheet, in use or put away. `item`
+matches the item's name against the target's items in use (or the source's, with
+`when: 'dealt'`). With no options a handler sees every hit.
+
+The handler gets the hit: `target`, `source`, `type`, `ability`, `original`, `items`, and
+`amount`, which it may change with `reduce`, `add`, `multiply`, `set`, `cancel`, or by assigning
+to it. Each takes an optional reason for the log, which otherwise names the item. Handlers run
+in the order written, scripts in order of name, each seeing what the one before left. Handlers
+are for damage unless you pass `heal: true` (healing only) or `heal: 'both'`.
+
+Three things to know:
+
+- A handler may read and change sheets, to use up a charge for example. It may not deal damage
+  or healing: use `on('damage.dealt', ...)` to hit back once the hit has landed.
+- Only game masters' scripts can have damage handlers.
+- A handler that throws is logged and skipped; the hit carries on unchanged.
+
+`combat.damage(target, amount, { type, source })` and `combat.heal(target, amount)` deal a hit
+from a script, to a sheet by name or id, and return what happened. `damage.dealt` is the event
+afterwards, with `amount`, `original`, `notes`, `hpBefore`, `hpAfter` and `down`.
+
 ## Scripts by players
 
 Players can write scripts too. They are for a player's own corner of the game: a command that
@@ -254,5 +294,6 @@ tactics, install your own version of that script and pass `autoBattle: false` to
 | [`long-rest.ts`](../examples/scripts/long-rest.ts) | Game time: resting, healing and torches burning down |
 | [`boss-music.ts`](../examples/scripts/boss-music.ts) | Music that changes when the party walks into a room |
 | [`dungeon-gate.ts`](../examples/scripts/dungeon-gate.ts) | Map areas: a lever that opens and shuts a gate by swapping tiles, and a trapped pressure plate |
+| [`ember-ward.ts`](../examples/scripts/ember-ward.ts) | Items that change damage: a ward with charges, armour, resistance, a weapon that adds to what its bearer deals, and thorns that hit back |
 | [`fireball.ts`](../examples/scripts/fireball.ts) | An ability on one character: an animation from their token to where they aim, then damage and saves |
 | [`auto-battle.ts`](../examples/scripts/auto-battle.ts) | A whole fight played by script; what the simulator uses |

@@ -4,7 +4,7 @@ import type { Track } from './audio.js';
 import type { Template } from './template.js';
 import type { Combat, Entity, GameEvent, GridMap, Snapshot, Token } from './types.js';
 
-const LOG_TYPES = new Set(['chat.message', 'dice.rolled']);
+const LOG_TYPES = new Set(['chat.message', 'dice.rolled', 'damage.dealt']);
 const LOG_LIMIT = 200;
 
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {

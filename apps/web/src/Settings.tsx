@@ -10,6 +10,35 @@ import { TrackSettings } from './Sound';
 import { AnimationSettings } from './Animations';
 import { TileSettings } from './Terrain';
 
+/** Which sheet fields are hit points. The app does not assume a rule system, so the campaign says. */
+function CombatSettings({ snap, base }: PanelProps) {
+  const rules = snap.campaign.combatRules;
+  const [hp, setHp] = useState(rules.hp);
+  const [hpMax, setHpMax] = useState(rules.hpMax);
+  const [tempHp, setTempHp] = useState(rules.tempHp);
+  const [saved, setSaved] = useState(false);
+  const { error, busy, run } = useAction();
+  return (
+    <section>
+      <h2>Combat</h2>
+      <p className="muted">
+        Damage and healing change these fields on a sheet. Use the names of the fields on your sheets: the key of a template field, or the
+        name of a field you added by hand. Deal damage from the Initiative panel during a fight, or from an ability whose roll is set to damage.
+      </p>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); setSaved(false); run(() => api('PATCH', base, { combatRules: { hp, hpMax, tempHp } })).then(setSaved); }}>
+        <div className="row">
+          <label>Hit points<input value={hp} onChange={(e) => setHp(e.target.value)} placeholder="hp" /></label>
+          <label>Maximum hit points<input value={hpMax} onChange={(e) => setHpMax(e.target.value)} placeholder="None" /></label>
+          <label>Temporary hit points<input value={tempHp} onChange={(e) => setTempHp(e.target.value)} placeholder="None" /></label>
+        </div>
+        <p className="muted">Damage comes off temporary hit points first and stops at zero. Healing stops at the maximum. Leave the last two empty if your game does not have them.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="row"><button className="primary" disabled={busy}>Save combat settings</button>{saved && <span className="ok" role="status">Saved</span>}</div>
+      </form>
+    </section>
+  );
+}
+
 export function Settings(props: PanelProps) {
   const { snap, base } = props;
   const isGm = snap.role === 'gm';
@@ -120,6 +149,7 @@ export function Settings(props: PanelProps) {
           ))}
         </ul>
       </section>
+      {isGm && <CombatSettings {...props} />}
       {snap.role === 'gm' && <CalendarSettings {...props} />}
       {snap.role === 'gm' && <Webhooks base={base} />}
       <section>

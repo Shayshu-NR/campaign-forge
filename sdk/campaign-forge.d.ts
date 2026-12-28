@@ -145,6 +145,7 @@ interface RollOptions {
 
 /** Payloads by event type. Events not listed here have a payload of type `any`. */
 interface EventPayloads {
+  'damage.dealt': DamageDealt;
   'entity.created': { entity: Entity };
   'entity.updated': { entity: Entity };
   'entity.deleted': { id: string };
@@ -222,9 +223,93 @@ interface Ability {
   animation: string;
   /** Dice rolled when it is used, or ''. */
   roll: string;
+  /** What the roll does: nothing, damage to whoever stands on the target, or healing. */
+  effect: 'none' | 'damage' | 'heal';
+  /** For damage, its type, such as "fire". */
+  damageType: string;
 }
 
+/** A sheet as a hit names it. */
+interface HitParty { id: string; name: string; kind: string; ownerId: string | null }
+/** One change made to a hit on its way, for the log. */
+interface HitNote { by: string; text: string; from: number; to: number }
+
+/** A hit before it lands, as a damage handler sees it. Change it with the methods, or assign to `amount`. */
+interface IncomingHit {
+  readonly target: HitParty;
+  /** Who dealt it, when that is known. */
+  readonly source: HitParty | null;
+  /** What it stands at now. What is left when every handler has run is rounded down. */
+  amount: number;
+  /** What it was before any handler touched it. */
+  readonly original: number;
+  /** Lower case, such as "fire". Empty when nobody said. */
+  readonly type: string;
+  readonly heal: boolean;
+  /** The ability that caused it, if one did. */
+  readonly ability: string | null;
+  /** The names of the items the target has in use, and the source's. */
+  readonly items: string[];
+  readonly sourceItems: string[];
+  /** Each of these takes an optional reason, shown in the log. It defaults to the item the handler is for. */
+  reduce(by: number, reason?: string): void;
+  add(by: number, reason?: string): void;
+  multiply(by: number, reason?: string): void;
+  set(to: number, reason?: string): void;
+  /** Brings it to nothing. */
+  cancel(reason?: string): void;
+}
+
+/** What happened to a hit: the payload of "damage.dealt" and the result of combat.damage. */
+interface DamageDealt {
+  target: HitParty;
+  source: HitParty | null;
+  amount: number;
+  original: number;
+  type: string;
+  heal: boolean;
+  ability: string | null;
+  notes: HitNote[];
+  /** How much temporary hit points soaked up. */
+  absorbed: number;
+  /** The line written in the log. */
+  text: string;
+  /** False when the sheet has no hit point field, so nothing was taken off. */
+  tracked: boolean;
+  hpBefore: number;
+  hpAfter: number;
+  hpMax: number | null;
+  /** True when this hit brought the target to zero. */
+  down: boolean;
+}
+
+interface DamageHandlerOptions {
+  /** Only when the sheet has an item of this name in use. */
+  item?: string;
+  /** Only for this sheet, by name or id. */
+  entity?: string;
+  /** Only for damage of this type. */
+  type?: string;
+  /** 'taken' (the default) looks at the target's items and name; 'dealt' at the source's. */
+  when?: 'taken' | 'dealt';
+  /** Handlers are for damage unless this is true (healing only) or 'both'. */
+  heal?: boolean | 'both';
+}
+
+/**
+ * Change damage before it lands. Handlers run in the order they were written, in scripts taken
+ * in order of name, each seeing what the one before left. Game master scripts only.
+ *
+ *     damage((hit) => hit.reduce(3), { item: 'Ember ward', type: 'fire' });
+ *
+ * A handler can read and change sheets, but cannot deal damage itself: react to
+ * "damage.dealt" for that.
+ */
+declare function damage(handler: (hit: IncomingHit) => void, options?: DamageHandlerOptions): void;
+
 interface AbilityUse {
+  /** What the ability's roll did, when it is set to damage or healing. Only in the result of entities.use. */
+  hits?: DamageDealt[];
   /** The sheet that used it. */
   entity: { id: string; name: string; kind: string; ownerId: string | null };
   ability: Ability;
@@ -466,6 +551,12 @@ declare const combat: {
   update(combatants: CombatantInput[]): Combat;
   next(): Combat;
   end(): Combat;
+  /** Deals damage to a sheet, by name or id. It goes through the damage handlers like any other hit. */
+  damage(target: string, amount: number, options?: { type?: string; source?: string; ability?: string }): DamageDealt;
+  /** Heals a sheet, up to its maximum. */
+  heal(target: string, amount: number, options?: { source?: string; ability?: string }): DamageDealt;
+  /** Which sheet fields the campaign uses for hit points. */
+  rules(): { hp: string; hpMax: string; tempHp: string };
 };
 
 /** Values that survive between runs. Each script has its own store. */

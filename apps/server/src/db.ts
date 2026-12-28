@@ -316,6 +316,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tokens ADD COLUMN motion TEXT NOT NULL DEFAULT '';
   `,
+  // 14: which sheet fields are hit points
+  `
+  ALTER TABLE campaigns ADD COLUMN combat_rules TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

@@ -88,7 +88,7 @@ function hall() {
       },
       {
         id: 'area-range', name: '3. The range', color: '#ff7a1a', cells: block(2, 9, 4, 11), shown: true, clickable: false, reach: 0, trips: 'anyone',
-        actions: [say('enter', 'Step 3. Open Sheets, choose Pip and press "Fire bolt", then click the training dummy. The ability plays an animation from Pip to the place you pick, and a script listening for it rolls the damage and takes it off the dummy\'s hit points.')],
+        actions: [say('enter', 'Step 3. Open Sheets, choose Pip and press "Fire bolt", then click the training dummy. The ability plays an animation and rolls 2d6, and because its roll is set to damage, that comes off the dummy\'s hit points. The dummy\'s straw padding, an item with a script, takes 2 off each hit: the log shows the sum.')],
       },
       {
         id: 'area-plate', name: '4. The alarm plate', color: '#e5484d', cells: block(13, 8, 15, 10), shown: true, clickable: false, reach: 0, trips: 'anyone',
@@ -141,7 +141,7 @@ This campaign is a tutorial. Everything in it is ordinary campaign content, so y
 | [[Abilities and animations]] | Buttons on a sheet that roll, animate and run scripts |
 | [[Sound]] | Music, ambience and sound effects |
 | [[Scripts]] | Automating the game in TypeScript |
-| [[Combat]] | Initiative, turns and the fight simulator |
+| [[Combat]] | Initiative, damage and healing, items that change damage |
 | [[The compendium]] | Ready-made monsters, spells, items and rules |
 | [[Sessions and time]] | Scheduling, recaps, the calendar, replay |
 | [[People and settings]] | Inviting players, roles, themes, API keys, files |
@@ -163,7 +163,7 @@ One map, six stations. Each is an **area**: a set of cells that reacts when a to
 |---|---|---|
 | 1. Start here | Smooth movement, areas that write in the log | An area with a "Write in the log" action |
 | 2. The shrine | Music that follows the party, animations | Area actions: play music, play an animation, and on leaving, go back to the map's ambience |
-| 3. The range | Abilities, animations, dice, changing a sheet | Pip's "Fire bolt" ability and the script "Tutorial: fire bolt" |
+| 3. The range | Abilities, animations, dice, damage, items | Pip's "Fire bolt" ability, the dummy's "Straw padding" item, and the script "Tutorial: fire bolt" |
 | 4. The alarm plate | Scripts reacting to the map, combat | The script "Tutorial: alarm plate" |
 | 5. The locked door | Tiles that block the way, clickable areas, sound effects | Area actions: change this area's tiles, play a sound effect |
 | 6. The vault | Fog of war | An area action that lifts the fog, once |
@@ -269,9 +269,10 @@ An ability is a button on a sheet. Add them in the **Abilities** section of any 
 
 - a **target**: none, or a place on the map that the person picks after pressing the button;
 - an **animation** to play from the sheet's token to that place;
-- **dice** to roll.
+- **dice** to roll;
+- what the roll **is**: only shown, damage to whoever stands on the target, or healing.
 
-Using an ability also tells every script that is listening, which is how one button can do anything. [[Pip]]'s "Fire bolt" plays the Fireball animation and rolls 2d6; the script "Tutorial: fire bolt" hears it and applies the damage. "Second wind" has no target: it rolls and the same script heals Pip.
+[[Pip]]'s "Fire bolt" plays the Fireball animation, rolls 2d6 and deals it as fire damage. "Second wind" has no target and heals Pip. Using an ability also tells every script that is listening, which is how one button can do anything else. How damage is worked out is on the [[Combat]] page.
 
 ## Animations
 
@@ -307,6 +308,7 @@ A script listens for things and acts through the same operations people use:
 - \`command('rest', …)\` adds a command people type in the log as \`!rest\`.
 - \`ability('Fire bolt', …)\` runs when a sheet uses that ability.
 - \`area('Boss room', { enter, leave, click })\` runs for an area on the map.
+- \`damage((hit) => …, { item: 'Shield' })\` changes damage before it lands, for whoever has that item in use.
 
 Inside, it can roll dice, write in the log, read and change sheets, move tokens, edit maps, tiles and fog, run combat, play audio and animations, move the clock, and keep values between runs with \`state\`.
 
@@ -324,6 +326,20 @@ Open the Scripts page and read the three tutorial scripts; each is short and com
 # Combat
 
 Press **Set up combat** in the Initiative panel on the Table page, add who is fighting and their initiative, and start. The panel then shows whose turn it is; **Next turn** moves on and counts rounds. Combatants can be hidden from players until they act.
+
+## Damage and healing
+
+During a fight, each combatant with a sheet shows its hit points in the Initiative panel. Press **Hit** beside one, type an amount and an optional type, and choose **Damage** or **Heal**. The sheet is updated and the log says what happened. Players can do this for their own character; game masters for anyone. Abilities whose roll is set to damage or healing do the same without the typing.
+
+Damage comes off temporary hit points first and stops at zero; healing stops at the maximum. Which fields those are is set in **Settings, Combat**, so this works for any rule system.
+
+## Items that change damage
+
+A sheet carries **items**: other sheets, listed in its Items section, each in use or put away. A script can change a hit before it lands, for whoever has an item in use:
+
+\`damage((hit) => hit.reduce(2), { item: 'Straw padding' })\`
+
+That line is in the script "Tutorial: fire bolt", and the [[Training dummy]] carries [[Straw padding]]. Hit the dummy with Fire bolt and the log shows the roll and what the padding took off. Armour, wards with charges, resistances and magic weapons are all written this way: see [[Scripts]].
 
 Scripts can run combat as well: stepping on the alarm plate in the hall starts a fight between [[Pip]] and the [[Sentry]], and scripts hear about every turn as it starts.
 
@@ -398,15 +414,19 @@ const SHEETS = [
     data: {
       level: 3, role: 'Mage', hp: 18, hp_max: 24, gear: '- A battered staff\n- **Three** fire bolt scrolls\n- A map of the hall',
       abilities: [
-        { name: 'Fire bolt', description: 'Pick a place on the map. Deals 2d6 to whatever stands there.', target: 'cell', animation: 'Fireball', roll: '2d6' },
-        { name: 'Second wind', description: 'Catch your breath and heal.', target: 'none', animation: '', roll: '1d8 + 2' },
+        { name: 'Fire bolt', description: 'Pick a place on the map. Whatever stands there takes the roll as fire damage.', target: 'cell', animation: 'Fireball', roll: '2d6', effect: 'damage', damageType: 'fire' },
+        { name: 'Second wind', description: 'Catch your breath and heal.', target: 'none', animation: '', roll: '1d8 + 2', effect: 'heal', damageType: '' },
       ],
     },
     body: 'Pip is the tutorial\'s hero, here to be dragged around [[The training hall]].\n\nThe buttons under **Abilities** are explained in [[Abilities and animations]]. The fields above come from the "character" template: see [[Sheets and templates]].',
   },
   {
-    id: 'dummy', kind: 'monster', name: 'Training dummy', visibility: 'party', gmData: {}, data: { hp: 30, hp_max: 30 },
-    body: 'Straw, sackcloth and patience. The script "Tutorial: fire bolt" takes damage off its hit points, and stands it back up when they run out.',
+    id: 'dummy', kind: 'monster', name: 'Training dummy', visibility: 'party', gmData: {}, data: { hp: 30, hp_max: 30, items: [{ id: 'padding', equipped: true }] },
+    body: 'Straw, sackcloth and patience. It carries [[Straw padding]], listed under Items above, which takes 2 off every hit. See [[Combat]].',
+  },
+  {
+    id: 'padding', kind: 'item', name: 'Straw padding', visibility: 'party', gmData: {}, data: { soaks: 2 },
+    body: 'An item is a sheet like any other. Whoever has this one in use takes 2 less from every hit, because the script "Tutorial: fire bolt" has a damage handler written for it. Untick "In use" on the [[Training dummy]] and hit it again to see the difference.',
   },
   {
     id: 'sentry', kind: 'monster', name: 'Sentry', visibility: 'gm', gmData: { tactics: 'Hops toward whoever trips the alarm.' }, data: { hp: 12, hp_max: 12 },
@@ -419,35 +439,24 @@ const SHEETS = [
 const SCRIPTS = [
   {
     name: 'Tutorial: fire bolt',
-    source: `// Runs when a sheet uses an ability. The sheet's own settings already play the animation and
-// roll the dice; this adds what the dice mean.
+    source: `// "Fire bolt" on Pip's sheet is set to deal its roll as fire damage, so the server takes it off
+// whoever stands where it lands. Nothing here does arithmetic on hit points.
 
-ability('Fire bolt', (event) => {
-  const { target, mapId, roll: rolled, entity } = event.payload;
-  if (!target || !mapId || !rolled) return;
-  // Whoever stands on the chosen cell is hit.
-  const hit = tokens.at(mapId, target.x, target.y).find((t) => t.entityId && t.entityId !== entity.id);
-  if (!hit) return chat.send(\`\${entity.name}'s fire bolt scorches the floor. Aim at the training dummy.\`);
-  const sheet = entities.get(hit.entityId!);
-  const left = Math.max(0, Number(sheet.data.hp ?? 0) - rolled.total);
-  if (left > 0) {
-    entities.update(sheet.id, { data: { hp: left } });
-    chat.send(\`\${sheet.name} takes \${rolled.total} fire damage and has \${left} hit points left. Open its sheet to see the change.\`);
-  } else {
-    // Sheets can hold a maximum, so the dummy can be stood back up.
-    entities.update(sheet.id, { data: { hp: Number(sheet.data.hp_max ?? 30) } });
-    chat.send(\`\${sheet.name} bursts into flames, and is quietly replaced with a new one.\`);
-  }
+// The dummy carries an item, "Straw padding". This runs for whoever has that item in use, before
+// the hit lands, and takes 2 off it.
+damage((hit) => hit.reduce(2), { item: 'Straw padding' });
+
+// Afterwards, everyone hears what happened.
+on('damage.dealt', (event) => {
+  const { target, down, hpMax } = event.payload;
+  if (target.name !== 'Training dummy' || !down) return;
+  combat.heal(target.name, hpMax ?? 30);
+  chat.send('The training dummy bursts into flames, and is quietly replaced with a new one.');
 });
 
+// "Second wind" is set to heal, so only the flourish is left to do here.
 ability('Second wind', (event) => {
-  const { entity, roll: rolled, tokenId } = event.payload;
-  if (!rolled) return;
-  const sheet = entities.get(entity.id);
-  const hp = Math.min(Number(sheet.data.hp_max ?? 0), Number(sheet.data.hp ?? 0) + rolled.total);
-  entities.update(sheet.id, { data: { hp } });
-  if (tokenId) animations.play('Healing light', { from: tokenId });
-  chat.send(\`\${entity.name} catches their breath: \${hp} hit points.\`);
+  if (event.payload.tokenId) animations.play('Healing light', { from: event.payload.tokenId });
 });
 `,
   },
@@ -505,8 +514,7 @@ command('reset', (_args, ctx) => {
   const vault = maps.area(map.id, '6. The vault');
   if (door) { maps.setTiles(map.id, door.cells, 'Wooden door'); maps.resetArea(map.id, door.name); }
   if (vault) { maps.hide(map.id, vault.cells); maps.resetArea(map.id, vault.name); }
-  const dummy = entities.find('Training dummy');
-  if (dummy) entities.update(dummy.id, { data: { hp: Number(dummy.data.hp_max ?? 30) } });
+  combat.heal('Training dummy', 1000);
   chat.send('The hall is as it was. Drag Pip onto square 1 to begin.');
 });
 `,

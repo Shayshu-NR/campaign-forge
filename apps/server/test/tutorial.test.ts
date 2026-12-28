@@ -48,7 +48,9 @@ describe('the tutorial campaign', () => {
     const used = await gm.call('POST', `${base}/entities/${sheet('Pip').id}/use`, { ability: 'Fire bolt', target: { x: dummy.x, y: dummy.y } });
     expect(used.status).toBe(200);
     s = await snap();
-    expect(sheet('Training dummy').data.hp).toBe(30 - used.body.roll.total);
+    // Its straw padding, an item with a damage handler, takes 2 off.
+    expect(used.body.hits[0]).toMatchObject({ original: used.body.roll.total, amount: used.body.roll.total - 2, type: 'fire' });
+    expect(sheet('Training dummy').data.hp).toBe(30 - (used.body.roll.total - 2));
     await gm.call('POST', `${base}/entities/${sheet('Pip').id}/use`, { ability: 'Second wind' });
     s = await snap();
     expect(sheet('Pip').data.hp).toBeGreaterThan(18);

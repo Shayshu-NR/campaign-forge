@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { abilitiesOf, MAX_ABILITIES, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
+import { abilitiesOf, itemsOf, MAX_ABILITIES, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
 import { setAim } from './Animations';
 import { api } from './api';
 import { useAction } from './App';
@@ -93,7 +93,9 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly, en
   );
 }
 
-const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '' };
+/** Fields of a sheet that are edited in their own section. */
+const OWN_EDITOR = new Set(['abilities', 'items']);
+const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '' };
 
 /** What a sheet can do: a button for each ability, and for whoever may edit the sheet, the list behind them. */
 function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; snap: PanelProps['snap']; base: string; canEdit: boolean; onAim?: () => void }) {
@@ -123,7 +125,7 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
           {abilities.map((a) => (
             <li key={a.name}>
               <button type="button" disabled={!canUse || busy} onClick={() => use(a)} title={a.target === 'cell' ? 'Then click the map where it should go' : undefined}>{a.name}</button>
-              <span className="muted">{[a.roll && `Rolls ${a.roll}`, a.target === 'cell' && 'aimed on the map', a.description].filter(Boolean).join('. ')}</span>
+              <span className="muted">{[a.roll && `Rolls ${a.roll}`, a.target === 'cell' && 'aimed on the map', a.effect === 'damage' && `deals it as ${a.damageType ? `${a.damageType} ` : ''}damage`, a.effect === 'heal' && 'heals that much', a.description].filter(Boolean).join('. ')}</span>
             </li>
           ))}
         </ul>
@@ -153,11 +155,20 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
                     {[...new Set([...names, ...(r.animation ? [r.animation] : [])])].map((n) => <option key={n}>{n}</option>)}
                   </select>
                 </label>
+                <label>The roll is
+                  <select value={r.effect} onChange={(e) => set(i, { effect: e.target.value as Ability['effect'] })}>
+                    <option value="none">Only shown</option>
+                    <option value="damage">Damage to the target</option>
+                    <option value="heal">Healing</option>
+                  </select>
+                </label>
+                {r.effect === 'damage' && <label>Damage type<input className="narrow-text" value={r.damageType} maxLength={30} onChange={(e) => set(i, { damageType: e.target.value })} placeholder="fire" /></label>}
                 <label className="grow">What it does<input value={r.description} maxLength={500} onChange={(e) => set(i, { description: e.target.value })} /></label>
                 <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove ${r.name || `ability ${i + 1}`}`}>Remove</button>
               </div>
             </fieldset>
           ))}
+          <p className="muted">Damage lands on whoever stands where the ability is aimed, so aim it at a place on the map. Healing with no aim heals the one using it. Items and scripts can change the amount on the way.</p>
           {names.length === 0 && <p className="muted">There are no animations in this campaign yet. {snap.role === 'gm' ? <a href={`#/c/${snap.campaign.id}/settings`}>Make some in Settings.</a> : 'The game master makes them in Settings.'}</p>}
           <div className="row">
             <button type="button" className="primary" disabled={busy}
@@ -171,6 +182,49 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
   );
 }
 
+/** What a sheet carries: other sheets, each in use or put away. Scripts written for an item run for whoever has it in use. */
+function Items({ entity, snap, base, canEdit }: { entity: Entity; snap: PanelProps['snap']; base: string; canEdit: boolean }) {
+  const { error, busy, run } = useAction();
+  const held = itemsOf(entity.data);
+  const [adding, setAdding] = useState('');
+  const save = (items: HeldItem[]) => run(() => api('PATCH', `${base}/entities/${entity.id}`, { data: { items } }));
+  const sheet = (id: string) => snap.entities.find((e) => e.id === id);
+  // Items first, then anything else, since a campaign may file its gear under any kind.
+  const choices = snap.entities.filter((e) => e.id !== entity.id && !held.some((h) => h.id === e.id))
+    .sort((a, b) => Number(b.kind === 'item') - Number(a.kind === 'item') || a.name.localeCompare(b.name));
+  if (!held.length && !canEdit) return null;
+  return (
+    <section className="items stack">
+      <h3>Items</h3>
+      {held.length > 0 ? (
+        <ul className="item-list">
+          {held.map((h) => {
+            const s = sheet(h.id);
+            return (
+              <li key={h.id} className="row">
+                {s ? <a className="grow" href={`#/c/${snap.campaign.id}/sheets/${s.id}`}>{s.name}</a> : <span className="grow muted">Something you cannot see</span>}
+                <label className="check"><input type="checkbox" checked={h.equipped} disabled={!canEdit || busy} aria-label={`${s?.name ?? 'Item'} is in use`}
+                  onChange={(e) => save(held.map((x) => (x.id === h.id ? { ...x, equipped: e.target.checked } : x)))} />In use</label>
+                {canEdit && <button type="button" disabled={busy} aria-label={`Remove ${s?.name ?? 'item'}`} onClick={() => save(held.filter((x) => x.id !== h.id))}>Remove</button>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="muted">Nothing carried. An item is another sheet. While one is in use, scripts written for it can change the damage this sheet takes or deals.</p>}
+      {canEdit && (
+        <div className="row">
+          <select className="grow" value={adding} onChange={(e) => setAdding(e.target.value)} aria-label="Sheet to add as an item" disabled={!choices.length}>
+            <option value="">{choices.length ? 'Choose a sheet to carry' : 'There are no other sheets to carry'}</option>
+            {choices.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.kind})</option>)}
+          </select>
+          <button type="button" disabled={!adding || busy || held.length >= MAX_ITEMS} onClick={() => save([...held, { id: adding, equipped: true }]).then(() => setAdding(''))}>Add item</button>
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
 export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity: Entity; snap: PanelProps['snap']; base: string; onGone: () => void; onMissing?: (name: string) => void; onAim?: () => void }) {
   const isGm = snap.role === 'gm';
   const canEdit = isGm || entity.ownerId === snap.me.id;
@@ -178,10 +232,10 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
   const [kind, setKind] = useState(entity.kind);
   const template = snap.templates.find((t) => t.kind === entity.kind);
   const typedKeys = new Set(template?.fields.map((f) => f.key));
-  // Abilities have their own editor, so they stay out of the free-form fields.
+  // Abilities and items have their own editors, so they stay out of the free-form fields.
   // Long text (a rule's description, say) is shown as a formatted document, not squeezed into a one-line field.
-  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && k !== 'abilities' && !isProse(v)));
-  const prose = (d: Data): Record<string, string> => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && k !== 'abilities' && isProse(v))) as Record<string, string>;
+  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && !OWN_EDITOR.has(k) && !isProse(v)));
+  const prose = (d: Data): Record<string, string> => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && !OWN_EDITOR.has(k) && isProse(v))) as Record<string, string>;
   const [long, setLong] = useState(prose(entity.data));
   const typed = (d: Data): Values => Object.fromEntries(Object.entries(d).filter(([k]) => typedKeys.has(k)));
   const [values, setValues] = useState<Values>(typed(entity.data));
@@ -228,6 +282,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
     {pageLike && notes}
     {pageLike && <hr />}
     <Abilities entity={entity} snap={snap} base={base} canEdit={canEdit} onAim={onAim} />
+    {entity.kind !== 'item' && <Items entity={entity} snap={snap} base={base} canEdit={canEdit} />}
     <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="row">
         <label className="grow">Name<input value={name} onChange={(e) => setName(e.target.value)} readOnly={!canEdit} /></label>

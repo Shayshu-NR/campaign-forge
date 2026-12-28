@@ -498,3 +498,18 @@ details.clock summary::-webkit-details-marker { display: none; }
 .suggestions li[aria-selected='true'] { background: var(--ink); color: var(--on-ink); }
 .suggestions li[aria-selected='true'] .muted { color: color-mix(in srgb, var(--on-ink) 80%, var(--ink)); }
 .suggest-help { padding: 4px 8px 2px; font-size: 0.78rem; border-top: 1px solid var(--rule); margin-top: 4px; }
+
+/* Damage in the initiative order and the log */
+.order li { flex-wrap: wrap; }
+.fighter-name { flex: 1; min-width: 0; }
+.fighter-hp { font-variant-numeric: tabular-nums; font-weight: 600; }
+.order li.down .fighter-name { text-decoration: line-through; color: var(--ink-soft); }
+.hit-toggle { padding: 2px 8px; font-size: 0.82rem; }
+.hit-form { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 0 2px; }
+.hit-form .grow { flex: 1; min-width: 90px; }
+.hit-form p { flex: 1 1 100%; margin: 0; }
+.log-lines li.hit { border-left: 3px solid var(--danger); padding-left: 8px; }
+.log-lines li.hit.heal { border-left-color: var(--ok, var(--accent)); }
+.item-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.item-list .row { align-items: center; }
+.narrow-text { width: 8em; }

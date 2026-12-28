@@ -12,3 +12,4 @@ export * from './audio.js';
 export * from './animation.js';
 export * from './terrain.js';
 export * from './motion.js';
+export * from './damage.js';

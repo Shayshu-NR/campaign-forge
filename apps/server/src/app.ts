@@ -159,6 +159,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.post('/api/campaigns/:cid/entities', inCampaign((ctx, req) => engine.createEntity(ctx, body(req))));
   app.get('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.entity(ctx, p(req).id)));
   app.patch('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.updateEntity(ctx, p(req).id, body(req))));
+  app.post('/api/campaigns/:cid/damage', inCampaign((ctx, req) => engine.dealDamage(ctx, body(req))));
   app.post('/api/campaigns/:cid/entities/:id/use', inCampaign((ctx, req) => engine.useAbility(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/entities/:id', done((ctx, req) => engine.deleteEntity(ctx, p(req).id)));
 

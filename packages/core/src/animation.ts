@@ -109,6 +109,10 @@ export interface Ability {
   animation: string;
   /** A dice expression to roll when it is used, or ''. */
   roll: string;
+  /** What the roll does: nothing, damage to whoever stands on the target, or healing (to them, or to the user when there is no target). */
+  effect: 'none' | 'damage' | 'heal';
+  /** For damage: its type, such as "fire". Scripts can react to it. */
+  damageType: string;
 }
 export const MAX_ABILITIES = 40;
 
@@ -119,5 +123,7 @@ export function abilitiesOf(data: Record<string, unknown> | undefined): Ability[
   const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
   return list.slice(0, MAX_ABILITIES)
     .filter((a): a is Record<string, unknown> => !!a && typeof a === 'object' && typeof (a as any).name === 'string' && !!(a as any).name.trim())
-    .map((a) => ({ name: text(a.name, 60).trim(), description: text(a.description, 500), target: a.target === 'cell' ? 'cell' : 'none', animation: text(a.animation, 60), roll: text(a.roll, 100) }));
+    .map((a) => ({ name: text(a.name, 60).trim(), description: text(a.description, 500), target: a.target === 'cell' ? 'cell' : 'none', animation: text(a.animation, 60), roll: text(a.roll, 100),
+      effect: a.effect === 'damage' || a.effect === 'heal' ? a.effect : 'none', damageType: a.effect === 'damage' ? text(a.damageType, 30).trim().toLowerCase() : '',
+    }));
 }

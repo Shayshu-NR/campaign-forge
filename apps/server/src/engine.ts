@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
-  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
+  type Calendar, type CombatRules, type Hit, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
 import { HttpError, int, newId, num, obj, oneOf, str } from './util.js';
@@ -15,6 +15,8 @@ export interface Ctx {
   userId: string | null;
   /** 0 for people; scripts reacting to an event act at that event's depth + 1. */
   depth: number;
+  /** Set while a script is being asked to change a hit, when it may not start another. */
+  filtering?: boolean;
 }
 
 export interface StoredEvent extends GameEvent {
@@ -121,6 +123,14 @@ function drawing(input: unknown, authorId: string | null): Drawing {
 
 const MAX_BODY = 50_000;
 
+function rules(input: unknown, before: CombatRules): CombatRules {
+  try {
+    return parseCombatRules(input, before);
+  } catch (err) {
+    throw new HttpError(400, (err as Error).message);
+  }
+}
+
 function calendar(input: unknown): Calendar {
   const problem = calendarError(input);
   if (problem) throw new HttpError(400, problem);
@@ -145,7 +155,7 @@ const MAX_ANIMATIONS = 200;
 const MAX_CASCADE = 500;
 const HISTORY_KEEP = 100;
 const REPLAY_MAX_EVENTS = 5000;
-const CAMPAIGN_UNDO_COLUMNS = ['name', 'description', 'system', 'active_map_id', 'combat', 'calendar', 'game_time'] as const;
+const CAMPAIGN_UNDO_COLUMNS = ['name', 'description', 'system', 'active_map_id', 'combat', 'calendar', 'game_time', 'combat_rules'] as const;
 type UndoTable = 'entities' | 'maps' | 'tokens' | 'templates' | 'campaigns';
 interface Change { table: UndoTable; id: string; before: Record<string, unknown> | null }
 interface Journal { changes: Change[]; label: string; actor: Actor | null; frozen: boolean }
@@ -235,6 +245,8 @@ export class Engine {
   /** Set by the script runner. Called once per event, after the command that caused it has finished its writes. */
   scriptHook: ((e: StoredEvent) => Promise<void>) | null = null;
   commandHook: ((ctx: Ctx, name: string, args: string[]) => Promise<boolean>) | null = null;
+  /** Set by the script runner. Offers a hit to the scripts that change damage, and returns what they made of it. */
+  damageHook: ((ctx: Ctx, hit: Hit) => Promise<Hit>) | null = null;
   /** Events waiting for scripts, per campaign. */
   private pending = new Map<string, { queue: StoredEvent[]; draining: boolean }>();
   private chains = new Map<string, Promise<void>>();
@@ -483,6 +495,7 @@ export class Engine {
     return {
       id: r.id, name: r.name, description: r.description, system: r.system, activeMapId: r.active_map_id,
       calendar: r.calendar ? JSON.parse(r.calendar) : DEFAULT_CALENDAR, time: Number(r.game_time),
+      combatRules: r.combat_rules ? JSON.parse(r.combat_rules) : DEFAULT_COMBAT_RULES,
       audio: r.audio ? JSON.parse(r.audio) : SILENCE,
       ...(forGm ? { inviteCode: r.invite_code } : {}),
     };
@@ -524,12 +537,13 @@ export class Engine {
       system: patch.system === undefined ? before.system : str(patch.system, 'system', 100, 0),
       activeMapId: patch.activeMapId === undefined ? before.active_map_id : patch.activeMapId,
       calendar: patch.calendar === undefined ? before.calendar : JSON.stringify(calendar(patch.calendar)),
+      combatRules: patch.combatRules === undefined ? before.combat_rules : JSON.stringify(rules(patch.combatRules, before.combat_rules ? JSON.parse(before.combat_rules) : DEFAULT_COMBAT_RULES)),
     };
     if (next.activeMapId !== null) await this.map(ctx, next.activeMapId);
     const old = before.active_map_id ? await this.map(ctx, before.active_map_id) : null;
     await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
-    await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ?, calendar = ? WHERE id = ?',
-      [next.name, next.description, next.system, next.activeMapId, next.calendar, ctx.campaignId]);
+    await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ?, calendar = ?, combat_rules = ? WHERE id = ?',
+      [next.name, next.description, next.system, next.activeMapId, next.calendar, next.combatRules, ctx.campaignId]);
     await this.emit(ctx, 'campaign.updated', { campaign: await this.campaign(ctx.campaignId, true) },
       vis({ campaign: await this.campaign(ctx.campaignId, false) }));
     if (next.activeMapId !== before.active_map_id) {
@@ -575,7 +589,7 @@ export class Engine {
     const allTokens = (await this.db.all('SELECT * FROM tokens WHERE campaign_id = ?', [ctx.campaignId]) as any[]).map(tokenFromRow);
     const tokens = isGm ? allTokens : allTokens.filter((t) => this.tokenPublic(t, maps.find((m) => m.id === t.mapId), campaign.activeMapId));
     const combat = await this.combat(ctx.campaignId);
-    const logRows = await this.db.all("SELECT * FROM events WHERE campaign_id = ? AND type IN ('chat.message', 'dice.rolled') ORDER BY seq DESC LIMIT 200", [ctx.campaignId]) as any[];
+    const logRows = await this.db.all("SELECT * FROM events WHERE campaign_id = ? AND type IN ('chat.message', 'dice.rolled', 'damage.dealt') ORDER BY seq DESC LIMIT 200", [ctx.campaignId]) as any[];
     const lastSeq = (await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [ctx.campaignId]) as { s: number }).s;
     return {
       campaign, role: ctx.role, me, members: await this.members(ctx.campaignId),
@@ -1659,6 +1673,76 @@ export class Engine {
       const exists = (await this.listAnimations(ctx)).some((a) => a.name.toLowerCase() === ability.animation.toLowerCase());
       if (exists) await this.playAnimation(ctx, ability.animation, { mapId: map.id, from: token?.id ?? target, to: target ?? undefined });
     }
+    // An ability marked as damage or healing applies its roll: to whoever stands on the target, or, for healing with no target, to the user.
+    const hits: unknown[] = [];
+    if (ability.effect !== 'none' && rolled) {
+      const heal = ability.effect === 'heal';
+      const struck = target && map
+        ? [...new Set((await this.tokensOn(map.id)).filter((t) => t.entityId && target!.x >= t.x && target!.x < t.x + t.size && target!.y >= t.y && target!.y < t.y + t.size).map((t) => t.entityId!))]
+          .filter((id) => heal || id !== entity.id)
+        : heal ? [entity.id] : [];
+      for (const id of struck)
+        hits.push(await this.dealDamage(ctx, { target: id, amount: Math.max(0, rolled.total), type: ability.damageType, heal, sourceId: entity.id, ability: ability.name }, true));
+    }
+    return { ...payload, hits };
+  }
+
+  // ---- damage ---------------------------------------------------------------------------
+
+  /**
+   * Deals damage or healing to a sheet. The hit is described, offered to the scripts that change
+   * damage, and what is left comes off the hit points the campaign's rules name. Game masters can
+   * hit anything; players only their own sheets, except through an ability (`internal`).
+   */
+  async dealDamage(ctx: Ctx, input: any, internal = false) {
+    this.writer(ctx);
+    if (ctx.filtering) throw new HttpError(400, 'A damage handler cannot deal damage or healing itself. Change the hit it was given, or react to "damage.dealt" instead.');
+    const given = obj(input, 'damage');
+    const isGm = ctx.role === 'gm';
+    const sheets = async () => (await this.db.all('SELECT * FROM entities WHERE campaign_id = ?', [ctx.campaignId])).map(entityFromRow);
+    let all = await sheets();
+    const combat = await this.combat(ctx.campaignId);
+    const combatant = given.combatantId ? combat.combatants.find((c) => c.id === given.combatantId) : undefined;
+    if (given.combatantId && !combatant?.entityId) throw new HttpError(400, 'That combatant has no sheet to take the damage. Link it to a sheet first.');
+    const targetId = combatant?.entityId ?? given.target;
+    let target = all.find((e) => e.id === targetId);
+    if (!target || (!isGm && !internal && target.visibility !== 'party')) throw new HttpError(404, 'There is no sheet to take that. Send "target" as a sheet id.');
+    if (!isGm && !internal && target.ownerId !== ctx.userId) throw new HttpError(403, 'Only the game master can deal damage or healing to a sheet that is not yours');
+    if (typeof given.amount !== 'number' || !Number.isFinite(given.amount) || given.amount < 0 || given.amount > 1_000_000) throw new HttpError(400, '"amount" must be a number from 0 to 1000000');
+    const heal = !!given.heal;
+    const type = heal ? '' : str(given.type ?? '', 'type', 30, 0).trim().toLowerCase();
+    const source = (isGm || internal) && given.sourceId ? all.find((e) => e.id === given.sourceId) ?? null : null;
+    const party = (e: Entity) => ({ id: e.id, name: e.name, kind: e.kind, ownerId: e.ownerId });
+    const equipped = (e: Entity | null) => (e ? itemsOf(e.data).filter((i) => i.equipped).map((i) => all.find((x) => x.id === i.id)?.name).filter((n): n is string => !!n) : []);
+    let hit: Hit = {
+      target: party(target), source: source ? party(source) : null, amount: given.amount, original: given.amount, type, heal,
+      ability: given.ability ? str(given.ability, 'ability', 60) : null, items: equipped(target), sourceItems: equipped(source), notes: [],
+    };
+    if (this.damageHook) hit = await this.damageHook(ctx, hit);
+
+    // A handler may have changed the sheet (used up a charge, say), so it is read again before the hit lands.
+    all = await sheets();
+    target = all.find((e) => e.id === target!.id);
+    if (!target) throw new HttpError(404, 'The sheet was deleted before the hit landed');
+    const amount = finalAmount(hit.amount);
+    const campaign = await this.campaign(ctx.campaignId, false);
+    const settled = settle(target.data, campaign.combatRules, amount, heal);
+    if (Object.keys(settled.changes).length) await this.updateEntity({ ...ctx, role: 'gm' }, target.id, { data: settled.changes });
+
+    const said = { target: hit.target, source: hit.source, amount, original: hit.original, type, heal, ability: hit.ability, notes: hit.notes, absorbed: settled.absorbed };
+    const payload = {
+      ...said, text: describeHit(said), tracked: settled.tracked, hpBefore: settled.before, hpAfter: settled.after, hpMax: settled.max,
+      down: settled.tracked && !heal && settled.after === 0 && settled.before > 0,
+    };
+    // Everyone sees a hit on a sheet the party can see. A hidden sheet's hit is shown only if it
+    // is openly in the fight, under the name it fights under, and without its hit points.
+    if (target.visibility === 'party') await this.emit(ctx, 'damage.dealt', payload);
+    else {
+      const shown = combat.active ? combat.combatants.find((c) => c.entityId === target!.id && !c.hidden) : undefined;
+      const named = { id: '', name: shown?.name ?? '', kind: '', ownerId: null };
+      const open = shown && { ...said, target: named, source: hit.source && all.find((e) => e.id === hit.source!.id)?.visibility === 'party' ? hit.source : null };
+      await this.emit(ctx, 'damage.dealt', payload, vis(open ? { ...open, text: describeHit(open), down: payload.down } : undefined));
+    }
     return payload;
   }
 
@@ -1829,7 +1913,7 @@ export class Engine {
     const c = await this.campaign(ctx.campaignId, false);
     return {
       format: 'campaign-forge/v1',
-      campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId, calendar: c.calendar, time: c.time },
+      campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId, calendar: c.calendar, time: c.time, combatRules: c.combatRules },
       sessions: (await this.listSessions(ctx)).map(({ title, scheduledAt, recap, gmNotes, status }) => ({ title, scheduledAt, recap, gmNotes, status })),
       templates: (await this.listTemplates(ctx)).map(({ kind, name, fields }) => ({ kind, name, fields })),
       animations: (await this.listAnimations(ctx)).map(({ name, steps, sound }) => ({ name, steps, sound })),
@@ -1854,6 +1938,7 @@ export class Engine {
     // For a file whose uploads have to be made once the campaign exists to hold them.
     await prepare?.(ctx);
     if (file.campaign.calendar) await this.updateCampaign(ctx, { calendar: file.campaign.calendar });
+    if (file.campaign.combatRules) await this.updateCampaign(ctx, { combatRules: file.campaign.combatRules });
     if (file.campaign.time) await this.setTime(ctx, { time: file.campaign.time });
     for (const s of file.sessions ?? []) {
       const created = await this.createSession(ctx, s);
@@ -1862,6 +1947,11 @@ export class Engine {
     }
     for (const t of file.templates ?? []) await this.saveTemplate(ctx, t);
     for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
+    // What a sheet carries is a list of other sheets, which have new ids now.
+    for (const e of file.entities ?? []) {
+      const held = itemsOf(e.data);
+      if (held.length) await this.updateEntity(ctx, ids.get(e.id)!, { data: { items: held.filter((i) => ids.has(i.id)).map((i) => ({ ...i, id: ids.get(i.id)! })) } });
+    }
     for (const t of file.tracks ?? []) ids.set(t.id, (await this.saveTrack(ctx, t)).id);
     for (const a of file.animations ?? []) await this.saveAnimation(ctx, a);
     for (const t of file.tiles ?? []) ids.set(t.id, (await this.saveTile(ctx, t)).id);
