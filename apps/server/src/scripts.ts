@@ -142,6 +142,16 @@ export class ScriptRunner {
       .map(fromRow);
   }
 
+  /** The commands people can type in the log right now, by name. Says nothing else about the scripts behind them. */
+  async commands(ctx: Ctx): Promise<{ name: string; script: string }[]> {
+    const seen = new Set<string>();
+    const out: { name: string; script: string }[] = [];
+    // The first enabled script with a command answers it, so later ones with the same name are left out.
+    for (const s of await this.enabled(ctx.campaignId))
+      for (const name of s.commands) if (!seen.has(name)) { seen.add(name); out.push({ name, script: s.name }); }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   private async onEvent(event: StoredEvent) {
     const scripts = (await this.enabled(event.campaignId)).filter((s) => s.subscriptions.some((p) => matches(p, event.type)));
     if (!scripts.length) return;

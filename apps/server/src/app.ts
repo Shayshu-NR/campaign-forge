@@ -292,6 +292,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.get('/api/campaigns/:cid/replay', inCampaign((ctx, req, u) => engine.replay(ctx, u, Number(q(req).from) || 0, Number(q(req).to) || 0)));
 
   // ---- scripts ----------------------------------------------------------------------------
+  app.get('/api/campaigns/:cid/commands', inCampaign((ctx) => scripts.commands(ctx)));
   app.get('/api/campaigns/:cid/scripts', inCampaign((ctx) => scripts.list(ctx)));
   app.post('/api/campaigns/:cid/scripts', inCampaign((ctx, req) => scripts.create(ctx, body(req))));
   app.get('/api/campaigns/:cid/scripts/:id', inCampaign((ctx, req) => scripts.get(ctx, p(req).id)));

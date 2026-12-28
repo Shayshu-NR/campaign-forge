@@ -126,8 +126,32 @@ function LogLine({ e }: { e: GameEvent }) {
   return <li>{who} <span className="msg">{e.payload.text}</span></li>;
 }
 
-export function LogPanel({ snap, base }: PanelProps) {
+interface Suggestion { text: string; hint: string }
+const SLASH: (Suggestion & { gm?: boolean })[] = [
+  { text: '/r', hint: 'Roll dice, for example /r 2d6+3' },
+  { text: '/roll', hint: 'The same as /r' },
+  { text: '/gmr', hint: 'Roll where only game masters see it', gm: true },
+];
+
+export function LogPanel({ snap, base, lastEvent }: PanelProps) {
   const [text, setText] = useState('');
+  // Commands come from scripts, which change, so the list is fetched when someone starts typing one.
+  const [commands, setCommands] = useState<{ name: string; script: string }[]>([]);
+  const [pick, setPick] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const typingCommand = text.startsWith('!');
+  const scriptsChanged = lastEvent?.type.startsWith('script.') ? lastEvent.seq : 0;
+  useEffect(() => {
+    if (typingCommand) api('GET', `${base}/commands`).then(setCommands, () => {});
+  }, [typingCommand, base, scriptsChanged]);
+  // Suggestions are for the first word only: once there is a space, the rest is the command's own business.
+  const word = /^[!/]\S*$/.test(text) ? text.toLowerCase() : '';
+  const all: Suggestion[] = word.startsWith('!')
+    ? commands.map((c) => ({ text: `!${c.name}`, hint: `From the script "${c.script}"` }))
+    : SLASH.filter((s) => !s.gm || snap.role === 'gm');
+  const suggestions = word && !dismissed ? all.filter((s) => s.text.toLowerCase().startsWith(word) && s.text.toLowerCase() !== word).slice(0, 8) : [];
+  const chosen = suggestions[Math.min(pick, suggestions.length - 1)];
+  const accept = (s: Suggestion) => { setText(`${s.text} `); setPick(0); };
   const { error, run } = useAction();
   const end = useRef<HTMLLIElement>(null);
   const canWrite = snap.role !== 'spectator';
@@ -156,7 +180,32 @@ export function LogPanel({ snap, base }: PanelProps) {
           <div className="dice-row">{DICE.map((d) => <button key={d} onClick={() => send(`/r 1${d}`)}>{d}</button>)}</div>
           {error && <p className="error" role="alert">{error}</p>}
           <form className="row" onSubmit={(e) => { e.preventDefault(); const sent = text; setText(''); send(sent)?.then((ok) => !ok && setText(sent)); }}>
-            <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="Message, /r 2d6+3, or !command" aria-label="Message or roll" />
+            <div className="grow suggest">
+              {suggestions.length > 0 && (
+                <ul className="suggestions" id="chat-suggestions" role="listbox" aria-label="Commands">
+                  {suggestions.map((s, i) => (
+                    // Mouse down, not click, so the text box keeps the keyboard.
+                    <li key={s.text} id={`chat-suggestion-${i}`} role="option" aria-selected={s === chosen} onMouseDown={(e) => { e.preventDefault(); accept(s); }}>
+                      <strong>{s.text}</strong><span className="muted">{s.hint}</span>
+                    </li>
+                  ))}
+                  <li className="suggest-help muted" role="presentation">Tab to accept, arrows to choose</li>
+                </ul>
+              )}
+              <input value={text} placeholder="Message, /r 2d6+3, or !command" aria-label="Message or roll" autoComplete="off"
+                role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls="chat-suggestions"
+                aria-activedescendant={chosen ? `chat-suggestion-${suggestions.indexOf(chosen)}` : undefined}
+                onChange={(e) => { setText(e.target.value); setPick(0); setDismissed(false); }}
+                onBlur={() => setDismissed(true)} onFocus={() => setDismissed(false)}
+                onKeyDown={(e) => {
+                  if (!chosen || e.altKey || e.ctrlKey || e.metaKey) return;
+                  // Tab leaves the box as usual when there is nothing to accept.
+                  if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); accept(chosen); }
+                  else if (e.key === 'ArrowDown') { e.preventDefault(); setPick((suggestions.indexOf(chosen) + 1) % suggestions.length); }
+                  else if (e.key === 'ArrowUp') { e.preventDefault(); setPick((suggestions.indexOf(chosen) - 1 + suggestions.length) % suggestions.length); }
+                  else if (e.key === 'Escape') { e.preventDefault(); setDismissed(true); }
+                }} />
+            </div>
             <button className="primary">Send</button>
           </form>
         </>

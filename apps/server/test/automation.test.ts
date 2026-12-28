@@ -318,3 +318,19 @@ describe('encounter simulator', () => {
     expect(report.sides.map((s: any) => s.side)).toEqual(['monsters', 'rebels']);
   }, 30_000);
 });
+
+describe('the list of commands', () => {
+  it('names what enabled scripts provide, for anyone at the table', async () => {
+    const { gm, player, base } = await table();
+    const a = (await gm.call('POST', `${base}/scripts`, { name: 'Rests', source: "command('rest', () => {}); command('camp', () => {});" })).body;
+    await gm.call('POST', `${base}/scripts`, { name: 'Zed', source: "command('rest', () => {}); command('watch', () => {});" });
+    await gm.call('POST', `${base}/scripts`, { name: 'Broken', source: "command('never', () => {}); syntax error here" });
+    expect((await player.call('GET', `${base}/commands`)).body).toEqual([
+      { name: 'camp', script: 'Rests' }, { name: 'rest', script: 'Rests' }, { name: 'watch', script: 'Zed' },
+    ]);
+    await gm.call('PATCH', `${base}/scripts/${a.id}`, { enabled: false });
+    expect((await player.call('GET', `${base}/commands`)).body.map((c: any) => c.name)).toEqual(['rest', 'watch']);
+    const stranger = await signUp('stranger');
+    expect((await stranger.call('GET', `${base}/commands`)).status).toBe(404);
+  });
+});
