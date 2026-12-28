@@ -150,6 +150,7 @@ const PRELUDE = `
       list: () => call('sessions.list'),
       current: () => call('sessions.list').find((s) => s.status === 'running') || null,
     },
+    tables: { roll: (sheet, index) => call('tables.roll', { sheet, index }) },
     encounter: {
       start: (monsters, options) => call('encounter.start', { monsters, options }),
       clear: () => call('encounter.clear'),
@@ -194,7 +195,7 @@ const PRELUDE = `
       const seen = notes.length;
       const view = {
         target: hit.target, source: hit.source, type: hit.type, heal: !!hit.heal, ability: hit.ability, original: hit.original,
-        items: hit.items, sourceItems: hit.sourceItems,
+        items: hit.items, sourceItems: hit.sourceItems, magical: !!hit.magical,
         get amount() { return amount; },
         set amount(v) { change(v, ''); },
         reduce: (n, reason) => change(amount - Number(n), reason),

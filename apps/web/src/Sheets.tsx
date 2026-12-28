@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { abilitiesOf, conditionsOf, itemsOf, MAX_ABILITIES, MAX_CONDITIONS, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
+import { usesOf, usesSpent, abilitiesOf, conditionsOf, itemsOf, MAX_ABILITIES, MAX_CONDITIONS, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
 import { setAim } from './Animations';
 import { api } from './api';
 import { useAction } from './App';
@@ -94,8 +94,8 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly, en
 }
 
 /** Fields of a sheet that are edited in their own section. */
-const OWN_EDITOR = new Set(['abilities', 'items', 'conditions']);
-const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true };
+const OWN_EDITOR = new Set(['abilities', 'items', 'conditions', 'uses_spent']);
+const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true, magical: false, times: 1, uses: 0, recharge: 0 };
 
 /** What a sheet can do: a button for each ability, and for whoever may edit the sheet, the list behind them. */
 function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; snap: PanelProps['snap']; base: string; canEdit: boolean; onAim?: () => void }) {
@@ -107,10 +107,12 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
   const canUse = canEdit && snap.role !== 'spectator';
   if (!abilities.length && !canEdit) return null;
 
+  const [edge, setEdge] = useState<'' | 'advantage' | 'disadvantage'>('');
+  const advantage = edge || undefined;
   const use = (a: Ability) => {
-    if (a.target !== 'cell') return void run(() => api('POST', `${base}/entities/${entity.id}/use`, { ability: a.name }));
+    if (a.target !== 'cell') return void run(() => api('POST', `${base}/entities/${entity.id}/use`, { ability: a.name, advantage }));
     // The target is chosen on the map: go there, and get this sheet out of the way.
-    setAim({ entityId: entity.id, entityName: entity.name, ability: a.name });
+    setAim({ entityId: entity.id, entityName: entity.name, ability: a.name, advantage });
     if (onAim) onAim();
     else location.hash = `#/c/${snap.campaign.id}/table`;
   };
@@ -124,12 +126,23 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
         <ul className="ability-list">
           {abilities.map((a) => (
             <li key={a.name}>
-              <button type="button" disabled={!canUse || busy} onClick={() => use(a)} title={a.target === 'cell' ? 'Then click the map where it should go' : undefined}>{a.name}</button>
+              <button type="button" disabled={!canUse || busy || (usesOf(a) > 0 && usesSpent(entity.data, a.name) >= usesOf(a))} onClick={() => use(a)} title={a.target === 'cell' ? 'Then click the map where it should go' : undefined}>{a.name}</button>
+              {usesOf(a) > 0 && <span className="uses">{Math.max(0, usesOf(a) - usesSpent(entity.data, a.name))} of {usesOf(a)} left</span>}
               <span className="muted">{[a.roll && `Rolls ${a.roll}`, a.target === 'cell' && 'aimed on the map', a.attack && `${/^[-+]/.test(a.attack) ? '' : '+'}${a.attack} to hit`, a.effect === 'damage' && `deals it as ${a.damageType ? `${a.damageType} ` : ''}damage`, a.save && `${a.save} save against ${a.saveDc} for ${a.saveHalf ? 'half' : 'none'}`, a.effect === 'heal' && 'heals that much', a.description].filter(Boolean).join('. ')}</span>
             </li>
           ))}
         </ul>
       )}
+      {canUse && abilities.some((a) => a.attack) && (
+        <label className="row edge">Attack rolls
+          <select value={edge} onChange={(e) => setEdge(e.target.value as typeof edge)}>
+            <option value="">One d20</option>
+            <option value="advantage">Advantage: the higher of two</option>
+            <option value="disadvantage">Disadvantage: the lower of two</option>
+          </select>
+        </label>
+      )}
+      {canUse && abilities.some((a) => usesSpent(entity.data, a.name) > 0) && <div className="row"><button type="button" disabled={busy} onClick={() => run(() => api('PATCH', `${base}/entities/${entity.id}`, { data: { uses_spent: {} } }))}>Rest: restore every use</button></div>}
       {!abilities.length && !editing && <p className="muted">Nothing yet. An ability is a button on this sheet: using it can roll dice, play an animation on the map, and run any script that listens for it.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {canEdit && !editing && <div className="row"><button type="button" onClick={() => { setRows(abilities.length ? abilities : [NEW_ABILITY]); setEditing(true); }}>{abilities.length ? 'Edit abilities' : 'Add an ability'}</button></div>}
@@ -167,6 +180,10 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
                 {r.effect === 'damage' && <label title="The field on the target's sheet that it adds to a d20 to save. Leave empty for no save.">Target saves with<input className="narrow-text" value={r.save} maxLength={40} onChange={(e) => set(i, { save: e.target.value.trim() })} placeholder="dex_mod, or empty" /></label>}
                 {r.effect === 'damage' && r.save && <label>Against<input className="narrow" type="number" min="0" max="99" value={r.saveDc} onChange={(e) => set(i, { saveDc: Number(e.target.value) })} /></label>}
                 {r.effect === 'damage' && r.save && <label className="check"><input type="checkbox" checked={r.saveHalf} onChange={(e) => set(i, { saveHalf: e.target.checked })} />Half on a save</label>}
+                {r.effect === 'damage' && <label className="check" title="Scripts see this on the hit: a resistance to weapons that are not magical does not apply"><input type="checkbox" checked={r.magical} onChange={(e) => set(i, { magical: e.target.checked })} />Magical</label>}
+                {r.effect === 'damage' && <label title="A creature that attacks twice strikes 2 times: each strike rolls to hit and for damage on its own">Strikes<input className="narrow" type="number" min="1" max="6" value={r.times} onChange={(e) => set(i, { times: Number(e.target.value) })} /></label>}
+                <label title="How often it can be used before a rest. 0 for as often as wanted.">Uses<input className="narrow" type="number" min="0" max="99" value={r.uses} onChange={(e) => set(i, { uses: Number(e.target.value) })} /></label>
+                <label title="A spent ability comes back when a d6 at the start of the turn shows this or higher. 0 for never.">Recharges on<input className="narrow" type="number" min="0" max="6" value={r.recharge} onChange={(e) => set(i, { recharge: Number(e.target.value) })} /></label>
                 <label className="grow">What it does<input value={r.description} maxLength={500} onChange={(e) => set(i, { description: e.target.value })} /></label>
                 <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove ${r.name || `ability ${i + 1}`}`}>Remove</button>
               </div>
@@ -304,7 +321,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
   const notes = (
       <section className="stack">
         {!pageLike && <h3>Notes</h3>}
-        <Notes body={entity.body} canEdit={canEdit} onSave={(body) => api('PATCH', url, { body })} entities={snap.entities} campaignId={snap.campaign.id} onMissing={onMissing} canRun={isGm}
+        <Notes body={entity.body} canEdit={canEdit} onSave={(body) => api('PATCH', url, { body })} entities={snap.entities} campaignId={snap.campaign.id} onMissing={onMissing} canRun={isGm} sheetId={entity.id} canRoll={snap.role !== 'spectator'}
           empty={canEdit ? 'Nothing written yet. Notes can link to other sheets with [[their name]].' : 'No notes.'} />
         <Backlinks entity={entity} entities={snap.entities} campaignId={snap.campaign.id} />
       </section>

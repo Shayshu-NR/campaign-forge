@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, MAX_ENCOUNTER, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, MAX_ENCOUNTER, rollTables, USES_FIELD, usesOf, usesSpent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type Calendar, type CombatRules, type Hit, type HitNote, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
@@ -1221,6 +1221,8 @@ export class Engine {
       case 'animation': return void await this.playAnimation(sys, action.value, { mapId: map.id, from: token ? token.id : areaCentre(area) });
       case 'reveal': return void await this.setCells(sys, map.id, 'revealed', area.cells, true);
       case 'tile': return void await this.paintTiles(sys, map.id, action.value, area.cells);
+      // The page is opened by whoever clicks the area's name; there is nothing for the server to do.
+      case 'page': return;
       case 'command': {
         const [name = '', ...args] = action.value.trim().replace(/^!/, '').split(/\s+/);
         if (!name || !await this.commandHook?.(sys, name.toLowerCase(), args)) throw new HttpError(400, `No script provides the command "!${name}"`);
@@ -1397,7 +1399,32 @@ export class Engine {
     return combat;
   }
 
+  /** Writes fields of a sheet on the table's behalf, whoever set it off, and tells everyone who may see the sheet. */
+  private async saveEntityData(ctx: Ctx, id: string, data: Record<string, unknown>) {
+    const sys: Ctx = { ...ctx, role: 'gm' };
+    return this.updateEntity(sys, id, { data });
+  }
+
+  /** At the start of a turn, a spent ability that recharges rolls a d6 to come back. */
+  private async recharge(ctx: Ctx, combat: Combat) {
+    const id = combat.combatants.find((c) => c.id === combat.currentId)?.entityId;
+    const row = id ? await this.db.get('SELECT * FROM entities WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]) : null;
+    if (!row) return;
+    const sheet = entityFromRow(row);
+    const used = sheet.data[USES_FIELD];
+    if (!used || typeof used !== 'object') return;
+    const left = { ...(used as Record<string, number>) };
+    for (const a of abilitiesOf(sheet.data)) {
+      if (!a.recharge || !usesSpent(sheet.data, a.name)) continue;
+      const rolled = rollDice('1d6').total;
+      if (rolled >= a.recharge) left[a.name] = 0;
+      await this.emit(ctx, 'chat.message', { text: `${sheet.name}: ${a.name} ${rolled >= a.recharge ? 'is ready again' : 'has not recharged'} (rolled ${rolled}, needs ${a.recharge}).` }, { audience: sheet.visibility === 'party' ? 'all' : 'gm' });
+    }
+    await this.saveEntityData(ctx, sheet.id, { [USES_FIELD]: left });
+  }
+
   private async emitTurn(ctx: Ctx, combat: Combat) {
+    await this.recharge(ctx, combat);
     const pub = publicCombat(combat);
     await this.emit(ctx, 'turn.started', { combat, round: combat.round, ...this.current(combat) },
       vis({ combat: pub, round: combat.round, ...this.current(pub) }));
@@ -1430,6 +1457,20 @@ export class Engine {
     const combat: Combat = { active: false, round: 0, currentId: null, combatants: [] };
     await this.saveCombat(ctx, combat, 'combat.ended');
     return combat;
+  }
+
+  /** Rolls on a table written in a sheet's notes: its first column is headed by a die. */
+  async rollTable(ctx: Ctx, entityId: string, index: unknown = 0) {
+    this.writer(ctx);
+    const sheet = await this.entity(ctx, entityId);
+    const tables = rollTables(sheet.body);
+    const table = tables[int(index ?? 0, 'table', 0, 200)];
+    if (!table) throw new HttpError(404, `${sheet.name} has ${tables.length ? `${tables.length} table${tables.length === 1 ? '' : 's'} to roll on` : 'no table to roll on. Head the first column with a die, such as d6.'}`);
+    const secret = sheet.visibility !== 'party';
+    const rolled = await this.roll(ctx, table.die, { label: sheet.name, secret });
+    const row = table.rows.find((r) => rolled.total >= r.from && rolled.total <= r.to) ?? null;
+    if (row?.text) await this.emit(ctx, 'chat.message', { text: `${sheet.name}, ${rolled.total}: ${row.text}`.slice(0, 2000) }, { audience: secret ? 'gm' : 'all' });
+    return { total: rolled.total, text: row?.text ?? '' };
   }
 
   // ---- encounters ------------------------------------------------------------------------
@@ -1760,6 +1801,9 @@ export class Engine {
     const wanted = str(given.ability ?? given.name, 'ability', 60).toLowerCase();
     const ability = abilitiesOf(entity.data).find((a) => a.name.toLowerCase() === wanted);
     if (!ability) throw new HttpError(404, `${entity.name} has no ability called "${wanted}"`);
+    const limit = usesOf(ability);
+    const spent = usesSpent(entity.data, ability.name);
+    if (limit && spent >= limit) throw new HttpError(400, ability.recharge ? `${ability.name} has not recharged yet` : `${entity.name} has no uses of ${ability.name} left. A rest brings them back.`);
 
     // Where it comes from: the sheet's token on the map on the table (or the one named).
     const activeId = await this.activeMapId(ctx.campaignId);
@@ -1792,8 +1836,12 @@ export class Engine {
       try { return rollDice(expr, { vars }); } catch (err) { if (err instanceof DiceError) throw new HttpError(400, err.message); throw err; }
     };
     // An attack rolls to hit each target before any damage is rolled: a d20 plus the bonus, against the target's armour.
-    const landed = new Map<string, { crit: boolean }>();
     const attacks = ability.effect === 'damage' && !!ability.attack;
+    const shared = entity.visibility === 'party';
+    const hits: unknown[] = [];
+    // One strike: the roll to hit, then the dice. An ability that strikes several times does this once for each.
+    const strike = async () => {
+    const landed = new Map<string, { crit: boolean }>();
     if (attacks) {
       const d20 = given.advantage === 'advantage' ? '2d20kh1' : given.advantage === 'disadvantage' ? '2d20kl1' : '1d20';
       const bonus = ability.attack.replace(/^\+\s*/, '');
@@ -1809,22 +1857,9 @@ export class Engine {
     }
     const worthRolling = !attacks || !struck.length || landed.size > 0;
     const rolled = ability.roll && worthRolling ? await this.roll(ctx, ability.roll, { entityId: entity.id, label: `${entity.name}: ${ability.name}` }) : null;
-    const shared = entity.visibility === 'party';
-    // A swing that missed everyone has already been told.
-    if (!rolled && worthRolling) await this.emit(ctx, 'chat.message', { text: `${entity.name} uses ${ability.name}.` }, { audience: shared ? 'all' : 'gm' });
-    const payload = {
-      entity: { id: entity.id, name: entity.name, kind: entity.kind, ownerId: entity.ownerId }, ability,
-      mapId: map?.id ?? null, tokenId: token?.id ?? null, from: token ? { x: token.x, y: token.y } : null, target,
-      roll: rolled ? { total: rolled.total, text: rolled.text } : null,
+    return { landed, rolled, worthRolling };
     };
-    // A hidden sheet acting is still seen to act, but not named.
-    await this.emit(ctx, 'ability.used', payload, shared ? { audience: 'all' } : vis({ ...payload, entity: null, tokenId: token && !token.hidden ? token.id : null }));
-    if (ability.animation && map && (token || target)) {
-      const exists = (await this.listAnimations(ctx)).some((a) => a.name.toLowerCase() === ability.animation.toLowerCase());
-      if (exists) await this.playAnimation(ctx, ability.animation, { mapId: map.id, from: token?.id ?? target, to: target ?? undefined });
-    }
-    // An ability marked as damage or healing applies its roll to those it landed on.
-    const hits: unknown[] = [];
+    const land = async ({ landed, rolled }: Awaited<ReturnType<typeof strike>>) => {
     if (ability.effect !== 'none' && rolled) {
       for (const t of struck) {
         if (attacks && !landed.has(t.id)) continue;
@@ -1839,9 +1874,29 @@ export class Engine {
           if (save >= ability.saveDc) change(ability.saveHalf ? Math.floor(amount / 2) : 0, `a save of ${save} against ${ability.saveDc}`);
           else notes.push({ by: '', text: `a failed save of ${save} against ${ability.saveDc}`, from: amount, to: amount });
         }
-        hits.push(await this.dealDamage(ctx, { target: t.id, amount, original: Math.max(0, rolled.total), notes, type: ability.damageType, heal, sourceId: entity.id, ability: ability.name }, true));
+        hits.push(await this.dealDamage(ctx, { target: t.id, amount, original: Math.max(0, rolled.total), notes, type: ability.damageType, heal, magical: ability.magical, sourceId: entity.id, ability: ability.name }, true));
       }
     }
+    };
+    const first = await strike();
+    const { rolled, worthRolling } = first;
+    if (limit) await this.saveEntityData(ctx, entity.id, { [USES_FIELD]: { ...(typeof entity.data[USES_FIELD] === 'object' && entity.data[USES_FIELD] ? entity.data[USES_FIELD] as Record<string, number> : {}), [ability.name]: spent + 1 } });
+    // A swing that missed everyone has already been told.
+    if (!rolled && worthRolling) await this.emit(ctx, 'chat.message', { text: `${entity.name} uses ${ability.name}.` }, { audience: shared ? 'all' : 'gm' });
+    const payload = {
+      entity: { id: entity.id, name: entity.name, kind: entity.kind, ownerId: entity.ownerId }, ability,
+      mapId: map?.id ?? null, tokenId: token?.id ?? null, from: token ? { x: token.x, y: token.y } : null, target,
+      roll: rolled ? { total: rolled.total, text: rolled.text } : null,
+    };
+    // A hidden sheet acting is still seen to act, but not named.
+    await this.emit(ctx, 'ability.used', payload, shared ? { audience: 'all' } : vis({ ...payload, entity: null, tokenId: token && !token.hidden ? token.id : null }));
+    if (ability.animation && map && (token || target)) {
+      const exists = (await this.listAnimations(ctx)).some((a) => a.name.toLowerCase() === ability.animation.toLowerCase());
+      if (exists) await this.playAnimation(ctx, ability.animation, { mapId: map.id, from: token?.id ?? target, to: target ?? undefined });
+    }
+    // An ability marked as damage or healing applies its roll to those it landed on.
+    await land(first);
+    for (let n = 1; n < ability.times && ability.effect === 'damage'; n++) await land(await strike());
     return { ...payload, hits };
   }
 
@@ -1873,7 +1928,7 @@ export class Engine {
     const party = (e: Entity) => ({ id: e.id, name: e.name, kind: e.kind, ownerId: e.ownerId });
     const equipped = (e: Entity | null) => (e ? itemsOf(e.data).filter((i) => i.equipped).map((i) => all.find((x) => x.id === i.id)?.name).filter((n): n is string => !!n) : []);
     let hit: Hit = {
-      target: party(target), source: source ? party(source) : null, amount: given.amount, original: given.amount, type, heal,
+      target: party(target), source: source ? party(source) : null, amount: given.amount, original: given.amount, type, heal, magical: !heal && !!given.magical,
       ability: given.ability ? str(given.ability, 'ability', 60) : null, items: equipped(target), sourceItems: equipped(source), notes: [],
     };
     // An ability has already settled whether it hit and whether the target saved.

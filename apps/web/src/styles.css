@@ -535,3 +535,9 @@ td .note-picture img { max-width: 160px; }
 /* Over a picture drawn at an angle the walls are in the picture already, so their cells are only tinted. */
 .board.iso .walls { fill-opacity: 0.14; stroke-opacity: 0.35; }
 .board.iso.tool-wall .walls, .board.iso.tool-unwall .walls { fill-opacity: 0.45; }
+
+.table-roll { display: flex; gap: 10px; align-items: center; margin: 0 0 6px; }
+.ability-list .uses { font-size: 0.85em; color: var(--ink-soft); margin: 0 6px; font-variant-numeric: tabular-nums; }
+.abilities .edge { align-items: center; gap: 8px; }
+.area-link text { text-decoration: underline; cursor: pointer; }
+.area-name text { pointer-events: all; }

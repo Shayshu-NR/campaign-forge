@@ -49,6 +49,7 @@ export const ACTIONS = {
   animation: { label: 'Play an animation', value: 'The name of an animation' },
   reveal: { label: 'Lift the fog from this area', value: '' },
   tile: { label: "Change this area's tiles", value: 'The name of a tile, or empty to clear them' },
+  page: { label: 'Link its name to a page', value: 'The name of a sheet. Clicking the area\'s name on the map opens it.' },
   command: { label: 'Run a script command', value: 'The command and its arguments, without the "!"' },
 } as const;
 export type ActionKind = keyof typeof ACTIONS;

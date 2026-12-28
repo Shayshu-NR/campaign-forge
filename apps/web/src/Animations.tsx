@@ -7,7 +7,7 @@ import type { PanelProps } from './Campaign';
 // ---- aiming -------------------------------------------------------------------------------
 // An ability that needs a target waits here between the click on the sheet and the click on the map.
 
-export interface Aim { entityId: string; entityName: string; ability: string }
+export interface Aim { entityId: string; entityName: string; ability: string; advantage?: 'advantage' | 'disadvantage' }
 let aim: Aim | null = null;
 const aimListeners = new Set<() => void>();
 export function setAim(next: Aim | null) {

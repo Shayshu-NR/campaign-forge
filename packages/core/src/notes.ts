@@ -145,3 +145,33 @@ export function parseNotes(body: string): Block[] {
   flush();
   return blocks;
 }
+
+/** The words of a run of inline pieces, without their formatting. */
+export const inlineText = (parts: Inline[]): string => parts.map((p) => (p.type === 'image' ? p.alt : p.text)).join('').trim();
+
+/** A table that can be rolled on: its first column is headed by a die and holds the numbers. */
+export interface RollTable { die: string; rows: { from: number; to: number; text: string }[] }
+
+/** What die a table is rolled with, from the heading of its first column: "d6", "1d20", "d100". */
+export function tableDie(head: Inline[][]): string | null {
+  const m = /^(\d{0,2})d(\d{1,4})$/i.exec(inlineText(head[0] ?? []).replace(/\s+/g, ''));
+  return m && Number(m[2]) >= 2 ? `${m[1] || 1}d${m[2]}` : null;
+}
+
+/** The tables in a page that can be rolled on, in the order they appear. */
+export function rollTables(body: string): RollTable[] {
+  const out: RollTable[] = [];
+  for (const b of parseNotes(body)) {
+    if (b.type !== 'table') continue;
+    const die = tableDie(b.head);
+    if (!die) continue;
+    const rows = b.rows.flatMap((row) => {
+      const m = /^(\d+)(?:\s*[-\u2013\u2014]\s*(\d+))?(\+)?$/.exec(inlineText(row[0] ?? []));
+      if (!m) return [];
+      const from = Number(m[1]);
+      return [{ from, to: m[3] ? Infinity : Number(m[2] ?? m[1]), text: row.slice(1).map(inlineText).filter(Boolean).join(': ') }];
+    });
+    if (rows.length) out.push({ die, rows });
+  }
+  return out;
+}

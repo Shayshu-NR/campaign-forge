@@ -249,6 +249,17 @@ An ability that deals damage can ask for more than a roll:
 - `save: "dex_mod"` has each target roll a d20 plus that field of its own sheet against
   `saveDc`. A save halves the damage, or avoids it when `saveHalf` is false.
 
+- `times: 2` strikes twice when used once, each strike with its own rolls: a creature's
+  multiattack.
+- `uses: 3` can be used three times, then refuses until the sheet's `uses_spent` field is
+  cleared: `entities.update(id, { data: { uses_spent: {} } })` is a rest. `recharge: 5` instead
+  rolls a d6 at the start of each of the sheet's turns and comes back on a 5 or 6.
+- `magical: true` marks the damage as magical. A damage handler reads `hit.magical`, which is how
+  "resistant to weapons that are not magical" is told apart from a spell.
+
+Whoever uses an ability can ask for advantage or disadvantage on its attack roll, from the
+choice beside the buttons or with `entities.use(id, name, { target, advantage: 'advantage' })`.
+
 A sheet's `conditions` field is a list of words such as "prone" or "poisoned". It shows on the
 sheet and next to the name in the initiative order, and scripts read and write it like any
 other field: `entities.update(id, { data: { conditions: ['prone'] } })`.
@@ -279,6 +290,23 @@ becomes a list with a "Bring them onto the map" button for the game master:
 at 12, 6
 ```
 ````
+
+### Tables to roll on
+
+A table in any sheet's notes whose first column is headed by a die can be rolled on. The first
+column holds a number or a range:
+
+```
+| d6  | On the road         |
+|-----|---------------------|
+| 1-2 | Nothing but fog     |
+| 3-5 | [[Cloud of Teeth]]  |
+| 6   | A werewolf, hunting |
+```
+
+The page shows a Roll button over it. `tables.roll('Road Encounters')` does the same from a
+script and returns `{ total, text }`; a second argument picks the page's second or third table.
+A page only the game master can see rolls in secret.
 
 ### Maps seen from an angle
 

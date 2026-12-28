@@ -234,6 +234,14 @@ interface Ability {
   saveDc: number;
   /** A target that saves takes half (true) or nothing (false). */
   saveHalf: boolean;
+  /** Its damage counts as magical; damage handlers see `hit.magical`. */
+  magical: boolean;
+  /** How many times it strikes when used once. */
+  times: number;
+  /** Uses before a rest; 0 for no limit. The count of uses gone is the sheet's `uses_spent` field, `{ [ability name]: number }`; set it to `{}` to restore them. */
+  uses: number;
+  /** 2 to 6: a spent ability comes back on that d6 roll or higher at the start of the sheet's turn. 0 for never. */
+  recharge: number;
 }
 
 /** A sheet as a hit names it. */
@@ -258,6 +266,8 @@ interface IncomingHit {
   /** The names of the items the target has in use, and the source's. */
   readonly items: string[];
   readonly sourceItems: string[];
+  /** True when the hit came from an ability marked as magical. */
+  readonly magical: boolean;
   /** Each of these takes an optional reason, shown in the log. It defaults to the item the handler is for. */
   reduce(by: number, reason?: string): void;
   add(by: number, reason?: string): void;
@@ -555,6 +565,11 @@ declare const tokens: {
  * Monsters brought onto a map for a fight. Each is a copy of its sheet, named "Skeleton #1",
  * "Skeleton #2" and so on, with its own hit points. Game master scripts only.
  */
+/** Tables written in a sheet's notes whose first column is headed by a die, such as "d6". */
+declare const tables: {
+  /** Rolls on a sheet's table (the first unless `index` says otherwise), logs the result, and returns the row it landed on. */
+  roll(sheet: string, index?: number): { total: number; text: string };
+};
 declare const encounter: {
   /**
    * Copies the named sheets, puts a token for each on the map (the one on the table unless

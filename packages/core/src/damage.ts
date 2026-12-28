@@ -78,6 +78,8 @@ export interface Hit {
   type: string;
   /** True for healing: the amount is added instead of taken away. */
   heal: boolean;
+  /** True when it came from an ability marked as magical. */
+  magical: boolean;
   /** The ability that caused it, if one did. */
   ability: string | null;
   /** The names of the items the target has equipped, and the source's. */

@@ -278,6 +278,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.put('/api/campaigns/:cid/combat', inCampaign((ctx, req) => engine.updateCombat(ctx, body(req))));
   app.post('/api/campaigns/:cid/combat/next', inCampaign(async (ctx) => (await engine.nextTurn(ctx), engine.viewCombat(ctx))));
   app.post('/api/campaigns/:cid/combat/end', inCampaign((ctx) => engine.endCombat(ctx)));
+  app.post('/api/campaigns/:cid/entities/:id/tables/:n/roll', inCampaign((ctx, req) => engine.rollTable(ctx, (req.params as any).id, Number((req.params as any).n))));
   app.post('/api/campaigns/:cid/encounter', inCampaign((ctx, req) => engine.startEncounter(ctx, body(req))));
   app.delete('/api/campaigns/:cid/encounter', inCampaign((ctx) => engine.clearEncounter(ctx)));
   app.post('/api/campaigns/:cid/roll', inCampaign((ctx, req) => {

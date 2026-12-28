@@ -340,3 +340,64 @@ describe('a map seen from an angle', () => {
     expect(maps[0]).toMatchObject({ view: 'iso', gridShown: false });
   });
 });
+
+describe('abilities with limits', () => {
+  it('strike several times, run out, and count as magical for scripts', async () => {
+    const { gm, base, map } = await table();
+    const dummy = (await gm.call('POST', `${base}/entities`, { name: 'Dummy', visibility: 'party', data: { hp: 1000, ac: 1 } })).body;
+    const ogre = (await gm.call('POST', `${base}/entities`, { name: 'Ogre', visibility: 'party', data: { hp: 50, abilities: [
+      { name: 'Claws', target: 'cell', roll: '10', effect: 'damage', damageType: 'slashing', times: 3 },
+      { name: 'Spell', target: 'cell', roll: '10', effect: 'damage', damageType: 'slashing', magical: true, uses: 1 },
+      { name: 'Breath', target: 'cell', roll: '10', effect: 'damage', damageType: 'fire', recharge: 5 },
+    ] } })).body;
+    await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Dummy', x: 2, y: 2, entityId: dummy.id });
+    await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Ogre', x: 3, y: 2, entityId: ogre.id });
+    await gm.call('POST', `${base}/scripts`, { name: 'hide', source: `damage((hit) => { if (hit.type === 'slashing' && !hit.magical) hit.multiply(0.5, 'a thick hide'); });` });
+    const use = (ability: string) => gm.call('POST', `${base}/entities/${ogre.id}/use`, { ability, target: { x: 2, y: 2 } });
+    const hp = async () => (await gm.call('GET', `${base}/entities/${dummy.id}`)).body.data.hp;
+    // Three strikes, each halved by the hide.
+    const claws = (await use('Claws')).body;
+    expect(claws.hits).toHaveLength(3);
+    expect(claws.hits.map((h: any) => h.amount)).toEqual([5, 5, 5]);
+    const before = await hp();
+    expect((await use('Spell')).body.hits[0].amount).toBe(10);
+    expect(await hp()).toBe(before - 10);
+    const again = await use('Spell');
+    expect(again.status).toBe(400);
+    expect(again.body.error).toMatch(/no uses of Spell left/);
+    expect((await use('Breath')).status).toBe(200);
+    expect((await use('Breath')).body.error).toMatch(/not recharged/);
+    // A rest is the sheet's count of uses being cleared.
+    await gm.call('PATCH', `${base}/entities/${ogre.id}`, { data: { uses_spent: {} } });
+    expect((await use('Spell')).status).toBe(200);
+    // Its turn coming round rolls for the breath. Twenty turns make a miss on all of them a one in three thousand chance.
+    await use('Breath');
+    await gm.call('POST', `${base}/combat/start`, { combatants: [{ name: 'Ogre', initiative: 5, entityId: ogre.id }] });
+    for (let i = 0; i < 20; i++) await gm.call('POST', `${base}/combat/next`);
+    expect((await gm.call('GET', `${base}/entities/${ogre.id}`)).body.data.uses_spent.Breath).toBe(0);
+  });
+});
+
+describe('tables to roll on', () => {
+  it('roll the die in the heading and log the row', async () => {
+    const { gm, player, base } = await table();
+    const body = 'On the road:\n\n| d4 | What happens |\n|---|---|\n| 1 | Rain |\n| 2-3 | **Wolves** |\n| 4 | Nothing |\n\n| Name | Price |\n|---|---|\n| Rope | 1 |\n';
+    const page = (await gm.call('POST', `${base}/entities`, { kind: 'note', name: 'Road', visibility: 'gm', body })).body;
+    const rolled = (await gm.call('POST', `${base}/entities/${page.id}/tables/0/roll`)).body;
+    expect(['Rain', 'Wolves', 'Nothing']).toContain(rolled.text);
+    expect((await gm.call('POST', `${base}/entities/${page.id}/tables/1/roll`)).status).toBe(404);
+    // A hidden page rolls in secret.
+    expect((await gm.call('GET', base)).body.log.at(-1).payload.text).toBe(`Road, ${rolled.total}: ${rolled.text}`);
+    expect((await player.call('GET', base)).body.log.some((e: any) => String(e.payload.text ?? '').startsWith('Road,'))).toBe(false);
+    expect((await player.call('POST', `${base}/entities/${page.id}/tables/0/roll`)).status).toBe(404);
+    await gm.call('POST', `${base}/scripts`, { name: 'road', source: `command('road', () => chat.send('Result: ' + tables.roll('Road').text));` });
+    await gm.call('POST', `${base}/chat`, { text: '!road' });
+    expect((await gm.call('GET', base)).body.log.at(-1).payload.text).toMatch(/^Result: (Rain|Wolves|Nothing)$/);
+  });
+
+  it('lets an area carry a link to a page', async () => {
+    const { gm, base, map } = await table();
+    const made = await gm.call('POST', `${base}/maps/${map.id}/areas`, { name: 'Inn', cells: [[1, 1]], shown: true, actions: [{ on: 'click', do: 'page', value: 'Silver Rose Inn' }] });
+    expect(made.status).toBe(200);
+  });
+});

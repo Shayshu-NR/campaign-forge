@@ -6,7 +6,9 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
 - **Encounters on the page**: list a fight's monsters in any page and bring them onto the map
   with one click. Each gets its own token and hit points, and initiative is rolled for everyone.
 - **Attack rolls, saves and conditions**: an ability can roll to hit against armour, ask its
-  targets for a saving throw, and deal half or nothing on a save. Sheets carry conditions.
+  targets for a saving throw, and deal half or nothing on a save. It can strike several times,
+  run out until a rest, recharge on a die, and count as magical. Sheets carry conditions.
+- **Tables to roll on**: head a table's first column with a die and the page gets a Roll button.
 - **Maps seen from an angle**: a square grid can be drawn isometric, as diamonds with tokens
   standing on them, to sit over a picture drawn that way. Fog, walls and sight work as usual.
   `examples/campaigns/isometric-crypt.campaign.json` is a small one to import and try.

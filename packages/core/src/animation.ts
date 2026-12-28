@@ -124,10 +124,29 @@ export interface Ability {
   saveDc: number;
   /** Whether a target that saves takes half (true) or nothing. */
   saveHalf: boolean;
+  /** Whether its damage counts as magical. Scripts see it on the hit, for resistances that only magic gets past. */
+  magical: boolean;
+  /** How many times it strikes when used once: 2 for a creature that attacks twice. Each strike rolls on its own. */
+  times: number;
+  /** How many times it can be used before a rest. 0 means as often as wanted. */
+  uses: number;
+  /** For an ability that comes back by itself: at the start of each of the sheet's turns a d6 is rolled, and this or higher restores it. 0 means it does not. */
+  recharge: number;
 }
+/** The sheet field that counts how often each limited ability has been used: `{ "Fire Breath": 1 }`. */
+export const USES_FIELD = 'uses_spent';
+/** How many uses of an ability are gone. */
+export function usesSpent(data: Record<string, unknown> | undefined, ability: string): number {
+  const spent = data?.[USES_FIELD];
+  const n = spent && typeof spent === 'object' && !Array.isArray(spent) ? (spent as Record<string, unknown>)[ability] : 0;
+  return typeof n === 'number' && n > 0 ? Math.floor(n) : 0;
+}
+/** How often an ability can be used in all: a recharging ability with no number has one use. */
+export const usesOf = (a: Ability): number => a.uses || (a.recharge ? 1 : 0);
 export const MAX_ABILITIES = 40;
 const FIELD_NAME = /^[A-Za-z_][\w]{0,39}$/;
 
+const whole = (v: unknown, min: number, max: number, otherwise: number) => (typeof v === 'number' && Number.isFinite(v) && Math.round(v) >= min ? Math.min(max, Math.round(v)) : otherwise);
 /** Reads the abilities out of a sheet's data, ignoring anything malformed. */
 export function abilitiesOf(data: Record<string, unknown> | undefined): Ability[] {
   const list = data?.abilities;
@@ -141,5 +160,7 @@ export function abilitiesOf(data: Record<string, unknown> | undefined): Ability[
       save: a.effect === 'damage' && FIELD_NAME.test(text(a.save, 40).trim()) ? text(a.save, 40).trim() : '',
       saveDc: typeof a.saveDc === 'number' && Number.isFinite(a.saveDc) ? Math.max(0, Math.min(99, Math.round(a.saveDc))) : 10,
       saveHalf: a.saveHalf !== false,
+      magical: !!a.magical,
+      times: whole(a.times, 1, 6, 1), uses: whole(a.uses, 0, 99, 0), recharge: whole(a.recharge, 2, 6, 0),
     }));
 }

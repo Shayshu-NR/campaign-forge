@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { areaCentre, boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
+import { areaCentre, resolveLink, boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
 import { api, uploadImage } from './api';
 import { AnimationLayer, setAim, useAim } from './Animations';
 import { useAction } from './App';
@@ -227,6 +227,8 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   };
 
   const area = map.areas.find((a) => a.id === areaId);
+  /** The sheet an area's name links to, if it has a page set and the viewer can see that sheet. */
+  const linked = (a: GridMap['areas'][number]) => { const page = a.actions.find((x) => x.do === 'page'); return page ? resolveLink(snap.entities, page.value) : undefined; };
   const tilesById = new Map(snap.tiles.map((t) => [t.id, t]));
   // Cells of the map grouped by the tile painted on them.
   const tileCells = new Map<string, string[]>();
@@ -235,9 +237,9 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   const aimStart = aimFrom && (type === 'hex' ? cellCenter('hex', aimFrom.x, aimFrom.y) : { px: aimFrom.x + aimFrom.size / 2, py: aimFrom.y + aimFrom.size / 2 });
   const aimEnd = aimAt && cellCenter(type, aimAt.x, aimAt.y);
   const fire = (target: { x: number; y: number }) => {
-    const { entityId, ability } = aim!;
+    const { entityId, ability, advantage } = aim!;
     setAim(null);
-    run(() => api('POST', `${base}/entities/${entityId}/use`, { ability, target }));
+    run(() => api('POST', `${base}/entities/${entityId}/use`, { ability, target, advantage }));
   };
   const sel = tokens.find((t) => t.id === selected);
   const canErase = (d: Drawing) => isGm || d.authorId === snap.me.id;
@@ -355,7 +357,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
                 onPointerDown={clickable ? (e) => { e.stopPropagation(); run(() => api('POST', `${base}/maps/${map.id}/areas/${a.id}/click`)); } : undefined}>
                 <path d={cellsPath(a.cells)} className={type === 'hex' ? '' : 'fill'}>{clickable && <title>Click to use {a.name}</title>}</path>
                 {type !== 'hex' && <path d={outline(a.cells)} className="edge" />}
-                <text x={at.px} y={at.py} dy="0.35em" fontSize="0.3">{a.name}</text>
+                {!linked(a) && <text x={at.px} y={at.py} dy="0.35em" fontSize="0.3">{a.name}</text>}
               </g>
             );
           })}
@@ -411,6 +413,17 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
               </text>
             </g>
           )}
+          {/* The name of an area linked to a page opens that sheet. Drawn last, so nothing lies over the link. */}
+          {map.areas.filter((a) => a.cells.length && linked(a)).map((a) => {
+            const mid = areaCentre(a);
+            const at = cellCenter(type, mid.x, mid.y);
+            const label = <text x={at.px} y={at.py} dy="0.35em" fontSize="0.3">{a.name}</text>;
+            return (
+              <g key={a.id} className={`area area-name ${a.shown ? '' : 'secret'}`} style={{ color: a.color }}>
+                {tool === 'move' && !aiming ? <a href={`#/c/${snap.campaign.id}/sheets/${linked(a)!.id}`} className="area-link" onPointerDown={(e) => e.stopPropagation()}><title>Open {linked(a)!.name}</title>{label}</a> : label}
+              </g>
+            );
+          })}
           </g>
         </svg>
       </div>

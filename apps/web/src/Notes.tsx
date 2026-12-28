@@ -1,9 +1,26 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, uploadImage } from './api';
-import { backlinks, parseNotes, resolveLink, type Encounter, type Entity, type Inline } from '@campaign-forge/core';
+import { backlinks, parseNotes, resolveLink, tableDie, type Encounter, type Entity, type Inline } from '@campaign-forge/core';
 import { useAction } from './App';
 
-interface LinkContext { entities: Entity[]; campaignId: string; onMissing?: (name: string) => void; canRun?: boolean }
+interface LinkContext { entities: Entity[]; campaignId: string; onMissing?: (name: string) => void; canRun?: boolean; sheetId?: string; canRoll?: boolean }
+
+/** A button over a table whose first column is headed by a die: rolls it and writes the row it lands on to the log. */
+function TableRoll({ die, index, ...ctx }: { die: string; index: number } & LinkContext) {
+  const [said, setSaid] = useState('');
+  const { run, busy, error } = useAction();
+  const roll = () => run(async () => {
+    const got = await api<{ total: number; text: string }>('POST', `/campaigns/${ctx.campaignId}/entities/${ctx.sheetId}/tables/${index}/roll`);
+    setSaid(`${got.total}${got.text ? `: ${got.text}` : ''}`);
+  });
+  return (
+    <p className="table-roll">
+      <button type="button" onClick={roll} disabled={busy}>Roll {die.replace(/^1d/, 'd')}</button>
+      {said && <span role="status">{said}</span>}
+      {error && <span className="error" role="alert">{error}</span>}
+    </p>
+  );
+}
 
 /** The monsters of a fight, as listed in a page, with a button that brings them onto the map. */
 function EncounterCard({ found, ...ctx }: { found: Encounter } & LinkContext) {
@@ -51,13 +68,17 @@ function inline(parts: Inline[], ctx: LinkContext): ReactNode[] {
 
 /** Notes as formatted text. Built from plain data, never from HTML, so notes cannot carry markup or scripts. */
 export function NotesView({ body, ...ctx }: { body: string } & LinkContext) {
+  // Counts the tables that can be rolled on, in order, as the server does.
+  let rollable = 0;
   return (
     <div className="notes">
       {parseNotes(body).map((b, i) => {
+        const die = b.type === 'table' && ctx.sheetId && ctx.canRoll ? tableDie(b.head) : null;
         // Notes sit inside a page that already has its own headings, so theirs start two levels down.
         if (b.type === 'heading') return b.level === 1 ? <h3 key={i}>{inline(b.inline, ctx)}</h3> : b.level <= 3 ? <h4 key={i}>{inline(b.inline, ctx)}</h4> : <h5 key={i}>{inline(b.inline, ctx)}</h5>;
         if (b.type === 'table') return (
           <div key={i} className="table-scroll">
+            {die && <TableRoll die={die} index={rollable++} {...ctx} />}
             <table>
               <thead><tr>{b.head.map((c, j) => <th key={j} scope="col">{inline(c, ctx)}</th>)}</tr></thead>
               <tbody>{b.rows.map((row, j) => <tr key={j}>{row.map((c, k) => <td key={k}>{inline(c, ctx)}</td>)}</tr>)}</tbody>

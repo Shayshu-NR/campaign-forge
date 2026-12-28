@@ -116,7 +116,7 @@ An area's `actions` are `[{ on: "enter" | "leave" | "click", do, value?, once? }
 with game master authority. `do` is one of `message` and `whisper` (text for the log, or for the
 game master only; `{token}` and `{area}` are filled in), `music`, `sound`, `animation` and `tile`
 (a name; an empty `tile` clears the area's cells), `ambience`, `reveal` (lifts the fog from the
-area) and `command` (a script command with its arguments). Every trigger also raises
+area) `page` (the name of a sheet: the area's name on the map becomes a link that opens it) and `command` (a script command with its arguments). Every trigger also raises
 `area.entered`, `area.left` or `area.clicked` with `{ area, mapId, token, party, by }`. Enter and
 leave actions run for players' tokens only unless `trips` is `"anyone"`; the events are raised
 for every token. Players are sent only the areas marked `shown`, without their actions, and only
@@ -179,6 +179,7 @@ not shown in Replay.
 | `PUT /campaigns/:cid/combat` | Replace the combatant list | GM |
 | `POST /campaigns/:cid/combat/next` | Advance the turn | GM, or the player whose turn it is |
 | `POST /campaigns/:cid/combat/end` | End combat | GM |
+| `POST /campaigns/:cid/entities/:id/tables/:n/roll` | Rolls on the sheet's nth table (from 0) whose first column is headed by a die → `{ total, text }` | GM, player who can see the sheet |
 | `POST /campaigns/:cid/encounter` | `{ monsters: [{ name, count? }], mapId?, at?: { x, y }, fight? }` → `{ created, missing, combat }`. Copies each named sheet ("Skeleton #1", "Skeleton #2"…), so every monster has its own hit points, puts their tokens on the map around `at`, and adds them and the party's tokens to the fight with rolled initiative. `fight: false` only places them. | GM |
 | `DELETE /campaigns/:cid/encounter` | Removes every copy an encounter made, with its tokens, and ends the fight → `{ removed }` | GM |
 | `POST /campaigns/:cid/roll` | `{ expr, label?, secret?, entityId?, vars? }` → roll result | GM, player |

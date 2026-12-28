@@ -317,6 +317,11 @@ export class ScriptRunner {
       case 'combat.end': return await e.endCombat(ctx);
       case 'encounter.start': return await e.startEncounter(ctx, { ...(a.options ?? {}), monsters: a.monsters });
       case 'encounter.clear': return await e.clearEncounter(ctx);
+      case 'tables.roll': {
+        const sheet = (await e.listEntities(ctx)).find((x) => x.id === a.sheet || x.name.toLowerCase() === String(a.sheet).toLowerCase());
+        if (!sheet) throw new HttpError(404, `No sheet called "${a.sheet}"`);
+        return await e.rollTable(ctx, sheet.id, a.index ?? 0);
+      }
       case 'combat.rules': return (await e.campaign(ctx.campaignId, false)).combatRules;
       case 'combat.damage': {
         // The target and the source may be given as a sheet's id or its name.

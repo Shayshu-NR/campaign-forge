@@ -36,8 +36,8 @@ describe('animations', () => {
 describe('abilities', () => {
   it('are read from a sheet, skipping anything that is not one', () => {
     expect(abilitiesOf({ abilities: [{ name: ' Fireball ', target: 'cell', animation: 'Fireball', roll: '8d6' }, { name: '' }, 'Punch', null, { name: 'Second wind', target: 'sideways' }] })).toEqual([
-      { name: 'Fireball', description: '', target: 'cell', animation: 'Fireball', roll: '8d6', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true },
-      { name: 'Second wind', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true },
+      { name: 'Fireball', description: '', target: 'cell', animation: 'Fireball', roll: '8d6', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true, magical: false, times: 1, uses: 0, recharge: 0 },
+      { name: 'Second wind', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true, magical: false, times: 1, uses: 0, recharge: 0 },
     ]);
     expect(abilitiesOf({ abilities: 'none' })).toEqual([]);
     expect(abilitiesOf(undefined)).toEqual([]);
