@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token } from '@campaign-forge/core';
+import { boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
 import { api, uploadImage } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
@@ -249,10 +249,10 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
             : <NewToken base={base} mapId={map.id} entities={snap.entities} count={tokens.length} cols={map.cols} />}
           <details className="map-admin">
             <summary>Map settings</summary>
-            <MapForm key={map.id} base={base} map={map} />
+            <MapForm key={`${map.id}:${map.ambienceTrackId}`} base={base} map={map} tracks={snap.tracks} />
             <details>
               <summary>Add another map</summary>
-              <MapForm base={base} parentId={map.id} />
+              <MapForm base={base} parentId={map.id} tracks={snap.tracks} />
             </details>
             <button className="danger" onClick={() => confirm(`Delete the map "${map.name}" and its tokens?`) && run(() => api('DELETE', `${base}/maps/${map.id}`)).then(() => setViewId(null))}>
               Delete this map
@@ -361,7 +361,7 @@ function TokenEditor({ token, base, entities, showVision, onDone }: { token: Tok
 }
 
 /** Creates a map, or edits `map` when one is given. */
-function MapForm({ base, map, parentId, first }: { base: string; map?: GridMap; parentId?: string; first?: boolean }) {
+function MapForm({ base, map, parentId, first, tracks = [] }: { base: string; map?: GridMap; parentId?: string; first?: boolean; tracks?: Track[] }) {
   const [name, setName] = useState(map?.name ?? '');
   const [cols, setCols] = useState(map?.cols ?? 24);
   const [rows, setRows] = useState(map?.rows ?? 16);
@@ -372,10 +372,11 @@ function MapForm({ base, map, parentId, first }: { base: string; map?: GridMap; 
   const [fogEnabled, setFog] = useState(map?.fogEnabled ?? false);
   const [vision, setVision] = useState(map?.vision ?? false);
   const [dark, setDark] = useState(map?.dark ?? false);
+  const [ambience, setAmbience] = useState(map?.ambienceTrackId ?? '');
   const [nested, setNested] = useState(false);
   const [saved, setSaved] = useState(false);
   const { error, busy, run } = useAction();
-  const fields = { name, cols, rows, gridType, cellUnits, unitName, backgroundUrl: backgroundUrl || null, fogEnabled, vision, dark };
+  const fields = { name, cols, rows, gridType, cellUnits, unitName, backgroundUrl: backgroundUrl || null, fogEnabled, vision, dark, ambienceTrackId: tracks.some((t) => t.id === ambience) ? ambience : null };
   return (
     <form className="stack new-map" onSubmit={(e) => {
       e.preventDefault();
@@ -396,6 +397,13 @@ function MapForm({ base, map, parentId, first }: { base: string; map?: GridMap; 
       </div>
       <label>Background image address (optional)<input value={backgroundUrl} onChange={(e) => setBackgroundUrl(e.target.value)} placeholder="https://…" /></label>
       <div className="row"><UploadButton base={base} label="Upload a background" onUrl={setBackgroundUrl} /></div>
+      <label>Ambience
+        <select value={tracks.some((t) => t.id === ambience) ? ambience : ''} onChange={(e) => setAmbience(e.target.value)} disabled={!tracks.length}>
+          <option value="">{tracks.length ? 'Quiet' : 'No tracks yet. Add some in Settings.'}</option>
+          {[...tracks].sort((a, b) => a.name.localeCompare(b.name)).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </label>
+      <p className="muted">Starts playing for everyone when this map is put on the table.</p>
       <label className="check"><input type="checkbox" checked={fogEnabled} onChange={(e) => setFog(e.target.checked)} />Fog of war: players see only cells you reveal</label>
       <label className="check"><input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />Line of sight: players see only what their tokens can see</label>
       <label className="check"><input type="checkbox" checked={dark} disabled={!vision} onChange={(e) => setDark(e.target.checked)} />Dark: tokens need light or darkvision to see</label>

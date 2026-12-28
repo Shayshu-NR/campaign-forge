@@ -27,6 +27,17 @@ export async function uploadImage(base: string, file: File): Promise<string> {
   return data.url;
 }
 
+/** Uploads an audio file to a campaign and returns its id, for making a track from. */
+export async function uploadAudio(base: string, file: File): Promise<string> {
+  const res = await fetch(`/api${base}/assets`, {
+    method: 'POST', body: file,
+    headers: { 'Content-Type': file.type.startsWith('audio/') ? file.type : 'audio/mpeg', Authorization: `Bearer ${getToken()}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(res.status === 413 ? `"${file.name}" is larger than 25 MB` : data.error ?? `Upload failed (${res.status})`);
+  return data.id;
+}
+
 /**
  * Loads a campaign and keeps it current. Events that arrive while the catch-up request is in
  * flight are buffered, so nothing between the snapshot and the socket opening is lost.

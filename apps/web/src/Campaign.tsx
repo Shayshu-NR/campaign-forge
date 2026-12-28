@@ -11,6 +11,7 @@ import { Settings } from './Settings';
 import { Sheets } from './Sheets';
 import { CombatPanel, LogPanel } from './Side';
 import { PartyPanel, SheetDrawer } from './Party';
+import { SoundControl } from './Sound';
 
 export interface PanelProps {
   snap: Snapshot;
@@ -52,6 +53,7 @@ export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string;
           ))}
         </nav>
         <span className="spacer" />
+        <SoundControl {...props} />
         <Clock {...props} />
         <span className={`live ${live ? 'on' : ''}`} title={live ? 'Changes appear as they happen' : 'Trying to reconnect'}>
           {live ? 'Live' : 'Reconnecting'}

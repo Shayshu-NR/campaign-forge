@@ -32,7 +32,7 @@ export class Sync {
       entities: file.entities.map((x: any) => ({
         id: x.id, kind: x.kind, name: x.name, ownerId: owners.get(x.id) ?? null, visibility: x.visibility, data: x.data, gmData: x.gmData ?? {}, body: x.body,
       })),
-      maps: file.maps.map(({ visible: _seen, ...m }: any) => m),
+      maps: file.maps.map(({ visible: _seen, ambienceTrackId: _music, ...m }: any) => m),
       tokens: file.tokens,
       scripts: scripts.map(({ id, name, source, enabled }) => ({ id, name, source, enabled })),
       sessions: sessions.map(({ id, title, scheduledAt, recap, gmNotes, status }) => ({ id, title, scheduledAt, recap, gmNotes: gmNotes ?? '', status })),

@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { User } from '@campaign-forge/core';
-import { Assets, MAX_IMAGE_BYTES } from './assets.js';
+import { Assets, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES } from './assets.js';
 import { Auth } from './auth.js';
 import { Compendium, MAX_PACK_BYTES, requireAdmin } from './compendium.js';
 import { openDb, type Db } from './db.js';
@@ -76,6 +76,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
     await db.close();
   });
   app.addContentTypeParser(/^image\//, { parseAs: 'buffer', bodyLimit: MAX_IMAGE_BYTES }, (_req, payload, next) => next(null, payload));
+  app.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: MAX_AUDIO_BYTES }, (_req, payload, next) => next(null, payload));
 
   const bearer = (req: Req) => {
     const header = req.headers.authorization;
@@ -172,6 +173,22 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.post('/api/campaigns/:cid/maps/:id/drawings', inCampaign((ctx, req) => engine.addDrawing(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/maps/:id/drawings', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, null)));
   app.delete('/api/campaigns/:cid/maps/:id/drawings/:did', done((ctx, req) => engine.removeDrawing(ctx, p(req).id, p(req).did)));
+
+  // ---- music and ambience -----------------------------------------------------------------
+  app.get('/api/campaigns/:cid/tracks', inCampaign((ctx) => engine.listTracks(ctx)));
+  app.post('/api/campaigns/:cid/tracks', inCampaign(async (ctx, req) => {
+    await assets.requireAudio(ctx, body(req).assetId);
+    return engine.saveTrack(ctx, body(req));
+  }));
+  app.patch('/api/campaigns/:cid/tracks/:id', inCampaign((ctx, req) => engine.saveTrack(ctx, body(req), p(req).id)));
+  app.delete('/api/campaigns/:cid/tracks/:id', done(async (ctx, req) => {
+    const track = await engine.deleteTrack(ctx, p(req).id);
+    await assets.discard(ctx.campaignId, track.assetId);
+  }));
+  app.get('/api/campaigns/:cid/audio', inCampaign((ctx) => engine.nowPlaying(ctx)));
+  app.post('/api/campaigns/:cid/audio/play', inCampaign((ctx, req) => engine.playTrack(ctx, body(req).track, body(req))));
+  app.post('/api/campaigns/:cid/audio/stop', inCampaign((ctx, req) => engine.stopAudio(ctx, body(req))));
+  app.post('/api/campaigns/:cid/audio/ambience', inCampaign((ctx, req) => engine.playAmbience(ctx, body(req))));
 
   // ---- images -----------------------------------------------------------------------------
   app.post('/api/campaigns/:cid/assets', inCampaign((ctx, req) => assets.upload(ctx, req.body)));

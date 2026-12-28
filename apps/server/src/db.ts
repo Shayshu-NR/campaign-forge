@@ -261,6 +261,25 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE users ADD COLUMN themes TEXT NOT NULL DEFAULT '';
   `,
+  // 9: music and ambience
+  `
+  CREATE TABLE tracks (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    asset_id TEXT NOT NULL,
+    volume DOUBLE PRECISION NOT NULL DEFAULT 1,
+    looping INTEGER NOT NULL DEFAULT 1,
+    loop_start DOUBLE PRECISION NOT NULL DEFAULT 0,
+    loop_end DOUBLE PRECISION,
+    fade_in DOUBLE PRECISION NOT NULL DEFAULT 2,
+    fade_out DOUBLE PRECISION NOT NULL DEFAULT 2,
+    created_at BIGINT NOT NULL
+  );
+  CREATE INDEX tracks_campaign ON tracks (campaign_id, name);
+  ALTER TABLE maps ADD COLUMN ambience_track_id TEXT;
+  ALTER TABLE campaigns ADD COLUMN audio TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

@@ -6,6 +6,7 @@ import { Webhooks } from './Webhooks';
 import { CalendarSettings } from './Clock';
 
 const ROLE_LABEL = { gm: 'Game master', player: 'Player', spectator: 'Spectator' } as const;
+import { TrackSettings } from './Sound';
 
 export function Settings(props: PanelProps) {
   const { snap, base } = props;
@@ -50,6 +51,7 @@ export function Settings(props: PanelProps) {
           </form>
         </section>
       )}
+      {isGm && <TrackSettings {...props} />}
       <section>
         <h2>People</h2>
         {isGm && (

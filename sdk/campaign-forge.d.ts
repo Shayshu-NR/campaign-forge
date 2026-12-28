@@ -106,6 +106,10 @@ interface EventPayloads {
   'member.joined': { members: { userId: string; username: string; role: string }[] };
   /** The game clock moved. `by` is in game minutes and is negative when it went back. */
   'time.advanced': { time: number; by: number; date: GameDate };
+  /** The table's music changed. `track` is null when it went quiet. */
+  'audio.changed': { audio: NowPlaying; track: Track | null };
+  'track.saved': { track: Track };
+  'track.deleted': { id: string };
   'session.started': { session: Session };
   'session.ended': { session: Session };
   'session.saved': { session: Session };
@@ -168,6 +172,63 @@ declare const calendar: {
   advance(amount: { years?: number; days?: number; hours?: number; minutes?: number }): GameDate;
   /** Sets the clock to an exact number of minutes since the start of year 1. */
   set(time: number): GameDate;
+};
+
+/** An uploaded audio file and how it plays. */
+interface Track {
+  id: string;
+  name: string;
+  url: string;
+  /** 0 (silent) to 1 (as recorded). */
+  volume: number;
+  loop: boolean;
+  /** Where a loop jumps back to, in seconds. The part before it plays once, as an intro. */
+  loopStart: number;
+  /** Where a loop jumps back from, in seconds. Null means the end of the file. */
+  loopEnd: number | null;
+  /** Seconds to fade in when it starts, and out when it stops or is replaced. */
+  fadeIn: number;
+  fadeOut: number;
+}
+/** What the table is listening to. `trackId: null` is silence. */
+interface NowPlaying {
+  trackId: string | null;
+  /** Milliseconds since 1970. */
+  startedAt: number;
+  /** Overrides for this play. Null means the track's own setting. */
+  volume: number | null;
+  fadeIn: number | null;
+  /** How long the track that was playing before takes to fade out. */
+  fadeOut: number | null;
+}
+interface PlayOptions {
+  /** 0 to 1, for this play only. */
+  volume?: number;
+  /** Seconds for the new track to fade in, instead of its own setting. */
+  fadeIn?: number;
+  /** Seconds for whatever is playing now to fade out, instead of its own setting. */
+  fadeOut?: number;
+  /** Start the track from the beginning even if it is already playing. */
+  restart?: boolean;
+}
+
+/**
+ * Music and ambience. One track plays at a time, for everyone at the table. Changing it needs
+ * game master permissions and raises `audio.changed`.
+ */
+declare const audio: {
+  /** The campaign's tracks. A player's script sees only the one that is playing. */
+  tracks(): Track[];
+  current(): NowPlaying & { track: Track | null };
+  /**
+   * Plays a track, by name (ignoring case) or id. Asking for the track that is already playing
+   * does nothing, so it is safe to call on every `token.moved`.
+   */
+  play(track: string, options?: PlayOptions): NowPlaying & { track: Track | null };
+  /** Fades the music out. */
+  stop(options?: { fadeOut?: number }): NowPlaying & { track: Track | null };
+  /** Goes back to the ambience of the map on the table, or to quiet if it has none. */
+  ambience(options?: PlayOptions): NowPlaying & { track: Track | null };
 };
 
 declare const sessions: {

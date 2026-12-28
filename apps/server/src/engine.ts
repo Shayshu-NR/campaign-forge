@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  applyEvent, calendarError, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  applyEvent, calendarError, MAX_FADE_SECONDS, SILENCE, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
-  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User,
+  type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
 import { HttpError, int, newId, num, obj, oneOf, str } from './util.js';
@@ -140,6 +140,7 @@ const sessionFromRow = (r: any): Session => ({
 const publicSession = ({ gmNotes: _prep, ...rest }: Session): Session => rest;
 
 const MAX_DATA_BYTES = 100_000;
+const MAX_TRACKS = 200;
 const MAX_CASCADE = 500;
 const HISTORY_KEEP = 100;
 const REPLAY_MAX_EVENTS = 5000;
@@ -155,10 +156,21 @@ const entityFromRow = (r: any): Entity => ({
 });
 const mapFromRow = (r: any): GridMap => ({
   id: r.id, campaignId: r.campaign_id, parentId: r.parent_id, name: r.name, cols: r.cols, rows: r.rows,
-  backgroundUrl: r.background_url, fogEnabled: !!r.fog_enabled, revealed: JSON.parse(r.revealed), walls: JSON.parse(r.walls),
+  backgroundUrl: r.background_url, ambienceTrackId: r.ambience_track_id ?? null, fogEnabled: !!r.fog_enabled, revealed: JSON.parse(r.revealed), walls: JSON.parse(r.walls),
   gridType: r.grid_type, cellUnits: r.cell_units, unitName: r.unit_name, vision: !!r.vision, dark: !!r.dark,
   visible: JSON.parse(r.visible), drawings: JSON.parse(r.drawings),
 });
+const trackFromRow = (r: any): Track => ({
+  id: r.id, campaignId: r.campaign_id, name: r.name, assetId: r.asset_id, url: `/api/assets/${r.asset_id}`,
+  volume: Number(r.volume), loop: !!r.looping, loopStart: Number(r.loop_start), loopEnd: r.loop_end === null ? null : Number(r.loop_end),
+  fadeIn: Number(r.fade_in), fadeOut: Number(r.fade_out),
+});
+/** A number of seconds or a volume, within bounds. */
+function within(value: unknown, name: string, min: number, max: number): number {
+  const n = num(value, name);
+  if (n < min || n > max) throw new HttpError(400, `"${name}" must be between ${min} and ${max}`);
+  return n;
+}
 const tokenFromRow = (r: any): Token => ({
   id: r.id, campaignId: r.campaign_id, mapId: r.map_id, entityId: r.entity_id, label: r.label,
   x: r.x, y: r.y, size: r.size, color: r.color, hidden: !!r.hidden,
@@ -418,7 +430,7 @@ export class Engine {
     const end = to > 0 ? Math.min(to, lastSeq) : lastSeq;
     let start: Snapshot = {
       campaign: { ...await this.campaign(ctx.campaignId, false), activeMapId: null, time: 0 }, role: 'gm', me, members: await this.members(ctx.campaignId),
-      entities: [], templates: [], sessions: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
+      entities: [], templates: [], sessions: [], tracks: [], maps: [], tokens: [], combat: EMPTY_COMBAT, log: [], lastSeq: 0,
     };
     const events: GameEvent[] = [];
     for (let after = 0; after < end;) {
@@ -452,6 +464,7 @@ export class Engine {
     return {
       id: r.id, name: r.name, description: r.description, system: r.system, activeMapId: r.active_map_id,
       calendar: r.calendar ? JSON.parse(r.calendar) : DEFAULT_CALENDAR, time: Number(r.game_time),
+      audio: r.audio ? JSON.parse(r.audio) : SILENCE,
       ...(forGm ? { inviteCode: r.invite_code } : {}),
     };
   }
@@ -504,6 +517,8 @@ export class Engine {
       // Players only ever hold the active map, so switching maps swaps what they can see.
       if (old) await this.emit(ctx, 'map.updated', { map: old }, vis({ id: old.id, removed: true }));
       if (next.activeMapId) await this.emitMap(ctx, 'map.updated', await this.map(ctx, next.activeMapId));
+      // A new map on the table brings its own ambience, or quiet.
+      await this.playAmbience(ctx);
     }
     return await this.campaign(ctx.campaignId, true);
   }
@@ -545,7 +560,8 @@ export class Engine {
     const lastSeq = (await this.db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM events WHERE campaign_id = ?', [ctx.campaignId]) as { s: number }).s;
     return {
       campaign, role: ctx.role, me, members: await this.members(ctx.campaignId),
-      entities: await this.listEntities(ctx), templates: await this.listTemplates(ctx), sessions: await this.listSessions(ctx), maps, tokens,
+      entities: await this.listEntities(ctx), templates: await this.listTemplates(ctx), sessions: await this.listSessions(ctx),
+      tracks: await this.listTracks(ctx), maps, tokens,
       combat: isGm ? combat : publicCombat(combat),
       log: logRows.reverse().map(eventFromRow).map((e) => viewFor(e, ctx.role, ctx.userId)).filter((e): e is GameEvent => !!e),
       lastSeq,
@@ -741,7 +757,7 @@ export class Engine {
   private saveMap(m: GridMap) {
     return this.upsert('maps', {
       id: m.id, campaign_id: m.campaignId, parent_id: m.parentId, name: m.name, cols: m.cols, rows: m.rows,
-      background_url: m.backgroundUrl, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls),
+      background_url: m.backgroundUrl, ambience_track_id: m.ambienceTrackId, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls),
       grid_type: m.gridType, cell_units: m.cellUnits, unit_name: m.unitName, vision: m.vision ? 1 : 0, dark: m.dark ? 1 : 0,
       visible: JSON.stringify(m.visible), drawings: JSON.stringify(m.drawings),
     });
@@ -770,6 +786,7 @@ export class Engine {
       id: newId(), campaignId: ctx.campaignId, parentId: input.parentId ?? null,
       name: str(input.name, 'name', 120), cols: int(input.cols ?? 24, 'cols', 1, 200), rows: int(input.rows ?? 16, 'rows', 1, 200),
       backgroundUrl: input.backgroundUrl ? str(input.backgroundUrl, 'backgroundUrl', 2000) : null,
+      ambienceTrackId: input.ambienceTrackId ? (await this.track(ctx, input.ambienceTrackId)).id : null,
       fogEnabled: !!input.fogEnabled, revealed: [], walls: [],
       gridType: oneOf(input.gridType ?? 'square', 'gridType', GRID_TYPES),
       cellUnits: input.cellUnits === undefined ? 5 : positive(input.cellUnits, 'cellUnits'),
@@ -794,6 +811,7 @@ export class Engine {
       rows: patch.rows === undefined ? before.rows : int(patch.rows, 'rows', 1, 200),
       parentId: patch.parentId === undefined ? before.parentId : patch.parentId,
       backgroundUrl: patch.backgroundUrl === undefined ? before.backgroundUrl : patch.backgroundUrl ? str(patch.backgroundUrl, 'backgroundUrl', 2000) : null,
+      ambienceTrackId: patch.ambienceTrackId === undefined ? before.ambienceTrackId : patch.ambienceTrackId ? (await this.track(ctx, patch.ambienceTrackId)).id : null,
       fogEnabled: patch.fogEnabled === undefined ? before.fogEnabled : !!patch.fogEnabled,
       gridType: patch.gridType === undefined ? before.gridType : oneOf(patch.gridType, 'gridType', GRID_TYPES),
       cellUnits: patch.cellUnits === undefined ? before.cellUnits : positive(patch.cellUnits, 'cellUnits'),
@@ -803,7 +821,10 @@ export class Engine {
     };
     if (next.parentId === id) throw new HttpError(400, 'A map cannot be its own parent');
     if (next.parentId) await this.map(ctx, next.parentId);
-    return await this.commitMap(ctx, next);
+    const saved = await this.commitMap(ctx, next);
+    // Changing the ambience of the map on the table is heard straight away.
+    if (next.ambienceTrackId !== before.ambienceTrackId && id === await this.activeMapId(ctx.campaignId)) await this.playAmbience(ctx);
+    return saved;
   }
 
   /** Adds or removes cells from a map layer: 'revealed' (fog of war) or 'walls'. */
@@ -1105,6 +1126,119 @@ export class Engine {
     return combat;
   }
 
+  // ---- music and ambience --------------------------------------------------------------
+  // One track plays for the whole table. What is playing is not part of undo history, like chat.
+
+  /** Game masters see the whole library. Everyone else gets only the track that is playing, so track names cannot spoil what is coming. */
+  async listTracks(ctx: Ctx): Promise<Track[]> {
+    const tracks = (await this.db.all('SELECT * FROM tracks WHERE campaign_id = ? ORDER BY name', [ctx.campaignId]) as any[]).map(trackFromRow);
+    if (ctx.role === 'gm') return tracks;
+    const playing = (await this.campaign(ctx.campaignId, false)).audio.trackId;
+    return tracks.filter((t) => t.id === playing);
+  }
+
+  /** Finds a track by id or, failing that, by name (ignoring case). Game masters only. */
+  async track(ctx: Ctx, ref: unknown): Promise<Track> {
+    this.gm(ctx);
+    const wanted = str(ref, 'track', 120);
+    const tracks = (await this.db.all('SELECT * FROM tracks WHERE campaign_id = ? ORDER BY name', [ctx.campaignId]) as any[]).map(trackFromRow);
+    const found = tracks.find((t) => t.id === wanted) ?? tracks.find((t) => t.name.toLowerCase() === wanted.toLowerCase());
+    if (!found) throw new HttpError(404, `There is no track called "${wanted}"`);
+    return found;
+  }
+
+  /** Creates a track for an uploaded audio file, or changes how an existing one plays. */
+  async saveTrack(ctx: Ctx, input: any, id?: string): Promise<Track> {
+    this.gm(ctx);
+    const before = id ? await this.track(ctx, id) : null;
+    const given = obj(input, 'track');
+    const pick = <K extends keyof Track>(key: K, fallback: Track[K], read: (v: unknown) => Track[K]): Track[K] =>
+      given[key] === undefined ? before?.[key] ?? fallback : read(given[key]);
+    const assetId = before?.assetId ?? str(given.assetId, 'assetId', 32);
+    if (!/^[0-9a-f]{32}$/.test(assetId)) throw new HttpError(400, '"assetId" must be the id of an uploaded audio file');
+    const track: Track = {
+      id: before?.id ?? newId(), campaignId: ctx.campaignId, assetId, url: `/api/assets/${assetId}`,
+      name: pick('name', '', (v) => str(v, 'name', 80)),
+      volume: pick('volume', 1, (v) => within(v, 'volume', 0, 1)),
+      loop: pick('loop', true, (v) => !!v),
+      loopStart: pick('loopStart', 0, (v) => within(v, 'loopStart', 0, 86400)),
+      loopEnd: given.loopEnd === undefined ? before?.loopEnd ?? null : given.loopEnd === null || given.loopEnd === 0 ? null : within(given.loopEnd, 'loopEnd', 0, 86400),
+      fadeIn: pick('fadeIn', 2, (v) => within(v, 'fadeIn', 0, MAX_FADE_SECONDS)),
+      fadeOut: pick('fadeOut', 2, (v) => within(v, 'fadeOut', 0, MAX_FADE_SECONDS)),
+    };
+    if (!track.name) throw new HttpError(400, 'A track needs a name');
+    if (track.loopEnd !== null && track.loopEnd <= track.loopStart) throw new HttpError(400, 'The loop must end after it starts');
+    const count = (await this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks WHERE campaign_id = ?', [ctx.campaignId]))!.n;
+    if (!before && count >= MAX_TRACKS) throw new HttpError(400, `A campaign can hold ${MAX_TRACKS} tracks. Delete some first.`);
+    await this.upsert('tracks', {
+      id: track.id, campaign_id: track.campaignId, name: track.name, asset_id: track.assetId, volume: track.volume, looping: track.loop ? 1 : 0,
+      loop_start: track.loopStart, loop_end: track.loopEnd, fade_in: track.fadeIn, fade_out: track.fadeOut,
+      created_at: Date.now(),
+    });
+    // Players hear about a track only while it is the one playing.
+    const playing = (await this.campaign(ctx.campaignId, false)).audio.trackId === track.id;
+    await this.emit(ctx, 'track.saved', { track }, vis(playing ? { track } : undefined));
+    return track;
+  }
+
+  /** Deletes a track. If it was playing, the table goes quiet; maps that used it lose their ambience. */
+  async deleteTrack(ctx: Ctx, id: string): Promise<Track> {
+    const track = await this.track(ctx, id);
+    if ((await this.campaign(ctx.campaignId, false)).audio.trackId === track.id) await this.setAudio(ctx, { ...SILENCE, fadeOut: null }, null);
+    for (const m of await this.listMapsRaw(ctx.campaignId)) if (m.ambienceTrackId === track.id) await this.updateMap(ctx, m.id, { ambienceTrackId: null });
+    await this.db.run('DELETE FROM tracks WHERE id = ?', [track.id]);
+    await this.emit(ctx, 'track.deleted', { id: track.id }, vis(undefined));
+    return track;
+  }
+
+  private async setAudio(ctx: Ctx, audio: NowPlaying, track: Track | null) {
+    const next = { ...audio, startedAt: Date.now() };
+    await this.db.run('UPDATE campaigns SET audio = ? WHERE id = ?', [JSON.stringify(next), ctx.campaignId]);
+    await this.emit(ctx, 'audio.changed', { audio: next, track });
+    return { ...next, track };
+  }
+
+  async nowPlaying(ctx: Ctx): Promise<NowPlaying & { track: Track | null }> {
+    const audio = (await this.campaign(ctx.campaignId, false)).audio;
+    const row = audio.trackId ? await this.db.get('SELECT * FROM tracks WHERE id = ? AND campaign_id = ?', [audio.trackId, ctx.campaignId]) : null;
+    return { ...audio, track: row ? trackFromRow(row) : null };
+  }
+
+  private fades(input: any) {
+    const o = obj(input ?? {}, 'options');
+    const seconds = (key: string) => (o[key] === undefined || o[key] === null ? null : within(o[key], key, 0, MAX_FADE_SECONDS));
+    return { volume: o.volume === undefined || o.volume === null ? null : within(o.volume, 'volume', 0, 1), fadeIn: seconds('fadeIn'), fadeOut: seconds('fadeOut'), restart: !!o.restart };
+  }
+
+  /**
+   * Plays a track for everyone, by id or name. Asking for the track that is already playing does
+   * nothing unless `restart` is set, so a script can call this on every step without the music
+   * starting over. Options: `volume`, `fadeIn`, `fadeOut` (of whatever was playing), `restart`.
+   */
+  async playTrack(ctx: Ctx, ref: unknown, options?: any) {
+    const track = await this.track(ctx, ref);
+    const { restart, ...o } = this.fades(options);
+    const now = await this.nowPlaying(ctx);
+    if (now.trackId === track.id && !restart && (o.volume === null || o.volume === now.volume)) return now;
+    return await this.setAudio(ctx, { trackId: track.id, startedAt: 0, ...o }, track);
+  }
+
+  async stopAudio(ctx: Ctx, options?: any) {
+    this.gm(ctx);
+    const now = await this.nowPlaying(ctx);
+    if (!now.trackId) return now;
+    return await this.setAudio(ctx, { ...SILENCE, fadeOut: this.fades(options).fadeOut }, null);
+  }
+
+  /** Goes back to the ambience of the map on the table, or to quiet if it has none. */
+  async playAmbience(ctx: Ctx, options?: any) {
+    this.gm(ctx);
+    const activeId = await this.activeMapId(ctx.campaignId);
+    const map = activeId ? (await this.listMapsRaw(ctx.campaignId)).find((m) => m.id === activeId) : null;
+    const exists = map?.ambienceTrackId && await this.db.get('SELECT id FROM tracks WHERE id = ? AND campaign_id = ?', [map.ambienceTrackId, ctx.campaignId]);
+    return exists ? await this.playTrack(ctx, map!.ambienceTrackId, options) : await this.stopAudio(ctx, options);
+  }
+
   // ---- game time ------------------------------------------------------------------------
 
   async now(campaignId: string) {
@@ -1275,6 +1409,8 @@ export class Engine {
       campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId, calendar: c.calendar, time: c.time },
       sessions: (await this.listSessions(ctx)).map(({ title, scheduledAt, recap, gmNotes, status }) => ({ title, scheduledAt, recap, gmNotes, status })),
       templates: (await this.listTemplates(ctx)).map(({ kind, name, fields }) => ({ kind, name, fields })),
+      // Tracks travel as settings that point at an uploaded file; the audio itself stays on the server it was uploaded to.
+      tracks: (await this.listTracks(ctx)).map(({ campaignId: _c, url: _u, ...t }) => t),
       entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
       maps: (await this.listMapsRaw(ctx.campaignId)).map(({ campaignId: _c, ...m }) => m),
       tokens: (await this.listTokens(ctx)).map(({ campaignId: _c, ...t }) => t),
@@ -1298,9 +1434,10 @@ export class Engine {
     }
     for (const t of file.templates ?? []) await this.saveTemplate(ctx, t);
     for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
+    for (const t of file.tracks ?? []) ids.set(t.id, (await this.saveTrack(ctx, t)).id);
     const maps: any[] = file.maps ?? [];
     for (const m of maps) {
-      const created = await this.createMap(ctx, { ...m, parentId: null });
+      const created = await this.createMap(ctx, { ...m, parentId: null, ambienceTrackId: ids.get(m.ambienceTrackId) ?? null });
       ids.set(m.id, created.id);
       await this.setCells(ctx, created.id, 'revealed', m.revealed ?? [], true);
       await this.setCells(ctx, created.id, 'walls', m.walls ?? [], true);

@@ -9,6 +9,9 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
 - **The party at a glance**: beside the map, a list of who is playing, who is connected right
   now, and each character's hit points, armour and level (read from the sheet fields `hp`,
   `hp_max`, `ac` and `level`). Click a character to read their sheet without leaving the table.
+- **Music and ambience**: upload tracks, give each map its own ambience, and set volume, loop
+  points, and fade in and out per track. Everyone hears the same thing, and scripts can change
+  it, for example to boss music when someone steps into the boss room.
 - **Roles and secrets**: game masters, players and spectators. Hidden tokens, GM-only sheets and
   secret fields are filtered on the server, so they never reach a player's browser.
 - **Sheets for anything**: characters, monsters, items, places and quests are free-form sheets.

@@ -73,16 +73,40 @@ Formula fields are worked out by the server after every change and stored in `da
 
 | Method and path | Does | Who |
 |---|---|---|
-| `GET`, `POST /campaigns/:cid/maps` | List; create (`{ name, cols, rows, gridType?: "square" \| "hex", cellUnits?, unitName?, parentId?, backgroundUrl?, fogEnabled?, vision?, dark? }`) | GM to write |
+| `GET`, `POST /campaigns/:cid/maps` | List; create (`{ name, cols, rows, gridType?: "square" \| "hex", cellUnits?, unitName?, parentId?, backgroundUrl?, ambienceTrackId?, fogEnabled?, vision?, dark? }`) | GM to write |
 | `GET`, `PATCH`, `DELETE /campaigns/:cid/maps/:id` | Read, update, delete | GM to write |
 | `POST /campaigns/:cid/maps/:id/cells` | `{ layer: "revealed" \| "walls", cells: [[x, y], ...], on: true \| false }` | GM |
 | `POST /campaigns/:cid/maps/:id/drawings` | `{ kind: "freehand" \| "line" \| "rect" \| "circle" \| "text", points: [x, y, ...], color?, text? }`, in cell units | GM, player |
 | `DELETE …/maps/:id/drawings/:did`, `DELETE …/maps/:id/drawings` | Erase one drawing, or all of yours (all of them, for a GM) | GM, player |
 | `GET`, `POST /campaigns/:cid/tokens` | List (`?mapId=`); create (`{ mapId, label, x, y, entityId?, size?, color?, hidden?, imageUrl?, sight?, light?, darkvision? }`) | GM to create |
 | `PATCH`, `DELETE /campaigns/:cid/tokens/:id` | Update or delete. Players may send only `{ x, y }` for tokens of sheets they own. | See left |
-| `POST /campaigns/:cid/assets` | Upload an image. The body is the image itself, with its `Content-Type` (PNG, JPEG, GIF or WebP, up to 8 MB). → `{ id, url }` | GM, player |
+| `POST /campaigns/:cid/assets` | Upload an image or audio file. The body is the file itself, with an `image/*` or `audio/*` `Content-Type`. Images: PNG, JPEG, GIF or WebP, up to 8 MB. Audio: MP3, OGG, WAV, FLAC, M4A or AAC, up to 25 MB. The type is decided from the file's contents. → `{ id, url }` | GM, player (audio: GM) |
 | `GET /campaigns/:cid/assets`, `DELETE …/assets/:id` | List, delete uploads | Member; GM to delete |
-| `GET /assets/:id` | The image. No sign-in: the address is the secret. | Anyone with the address |
+| `GET /assets/:id` | The file. No sign-in: the address is the secret. | Anyone with the address |
+
+### Music and ambience
+
+One track plays at a time, for everyone in the campaign. A track is an uploaded audio file plus
+how it plays.
+
+| Method and path | Does | Who |
+|---|---|---|
+| `GET /campaigns/:cid/tracks` | The tracks. Game masters get all of them; everyone else only the one that is playing. | Member |
+| `POST /campaigns/:cid/tracks` | `{ assetId, name, volume?, loop?, loopStart?, loopEnd?, fadeIn?, fadeOut? }`. `assetId` is an audio upload. | GM |
+| `PATCH`, `DELETE /campaigns/:cid/tracks/:id` | Change a track's settings; delete it and its file | GM |
+| `GET /campaigns/:cid/audio` | What is playing: `{ trackId, startedAt, volume, fadeIn, fadeOut, track }` | Member |
+| `POST /campaigns/:cid/audio/play` | `{ track, volume?, fadeIn?, fadeOut?, restart? }`. `track` is a name or id. Does nothing if that track is already playing, unless `restart`. | GM |
+| `POST /campaigns/:cid/audio/stop` | `{ fadeOut? }` | GM |
+| `POST /campaigns/:cid/audio/ambience` | Back to the ambience of the map on the table, or quiet if it has none | GM |
+
+Track settings: `volume` is 0 to 1. `loop` (default true) repeats the track; `loopStart` and
+`loopEnd` are seconds into the file, and what comes before `loopStart` plays once as an intro
+(`loopEnd: null` means the end of the file). `fadeIn` and `fadeOut` are seconds, up to 60. The
+options on `play` override the track's own settings for that play: `fadeIn` for the new track,
+`fadeOut` for whatever it replaces.
+
+A map's `ambienceTrackId` starts that track when the map is put on the table. A map without one
+is quiet. Exports carry tracks' settings but not the audio files, which stay on the server.
 
 ### Play
 

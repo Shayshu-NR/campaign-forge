@@ -64,6 +64,7 @@ receives `{ seq, type, payload, actor, ts }`; `actor.type` is `'user'`, `'script
 | `member.joined`, `member.updated` | `{ members }` |
 | `template.saved`, `template.deleted` | `{ template }`, `{ id }` |
 | `time.advanced` | `{ time, by, date }`: the clock moved `by` game minutes (negative when it went back) |
+| `audio.changed` | `{ audio, track }`: the table's music changed. `track` is `null` when it went quiet |
 | `session.started`, `session.ended`, `session.saved` | `{ session }` |
 
 Events about scripts themselves (`script.*`) and about undo (`history.*`) do not reach scripts.
@@ -82,6 +83,7 @@ The full signatures are in [`sdk/campaign-forge.d.ts`](../sdk/campaign-forge.d.t
 | `combat` | `get()`, `start(combatants)`, `update(combatants)`, `next()`, `end()` |
 | `campaign` | `get()`, `members()`, `setActiveMap(mapId)`, `me()`: who the script acts as |
 | `calendar` | `now()`, `advance({ years?, days?, hours?, minutes? })`, `set(time)` |
+| `audio` | `tracks()`, `current()`, `play(nameOrId, { volume?, fadeIn?, fadeOut?, restart? })`, `stop({ fadeOut? })`, `ambience(options?)`: back to the map's own ambience |
 | `sessions` | `list()`, `current()`: the session being played, or `null` |
 | `templates` | `list()` |
 | `compendium` | `search(query, { kind?, pack?, limit? })`, `get(id)`, `find(name, kind?)`, `add(id, overrides?)`: copies an entry into the campaign as a sheet |
@@ -93,6 +95,25 @@ sheet's notes are its `body`, in Markdown, where `[[Sheet name]]` links to anoth
 Cells are `[x, y]` pairs or `"x,y"` strings, counted from the top-left cell `0,0`. On hex maps
 rows are offset: odd rows sit half a cell to the right. `maps.distance` counts cells the way
 the grid does and also gives the distance in the map's units.
+
+### Music
+
+One track plays at a time for the whole table. `audio.play('Boss theme')` finds a track by name
+(ignoring case) or id and fades to it. Playing the track that is already playing does nothing, so
+it is safe to call from a handler that runs on every step:
+
+```ts
+on('token.moved', (event) => {
+  const inLair = tokens.list(event.payload.token.mapId).some((t) => t.entityId && t.x >= 10 && t.y <= 4);
+  if (inLair) audio.play('Boss theme', { fadeIn: 0.5, fadeOut: 4 });
+  else audio.ambience({ fadeOut: 6 });
+});
+```
+
+`fadeIn` is how long the new track takes to arrive and `fadeOut` how long the old one takes to
+leave, in seconds; both default to the tracks' own settings, as does `volume` (0 to 1). Loop
+points belong to the track and are set in Settings. Changing the music needs game master
+permissions, so a player's script can read `audio.current()` but not play anything.
 
 ## Scripts by players
 
@@ -147,4 +168,5 @@ tactics, install your own version of that script and pass `autoBattle: false` to
 | [`cave-generator.ts`](../examples/scripts/cave-generator.ts) | Procedural map generation |
 | [`monster-chase.ts`](../examples/scripts/monster-chase.ts) | Enemy movement each round |
 | [`long-rest.ts`](../examples/scripts/long-rest.ts) | Game time: resting, healing and torches burning down |
+| [`boss-music.ts`](../examples/scripts/boss-music.ts) | Music that changes when the party walks into a room |
 | [`auto-battle.ts`](../examples/scripts/auto-battle.ts) | A whole fight played by script; what the simulator uses |

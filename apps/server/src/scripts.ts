@@ -257,6 +257,11 @@ export class ScriptRunner {
       case 'calendar.advance': return await e.setTime(ctx, a.amount ?? {});
       case 'calendar.set': return await e.setTime(ctx, { time: a.time });
       case 'sessions.list': return await e.listSessions(ctx);
+      case 'audio.tracks': return await e.listTracks(ctx);
+      case 'audio.current': return await e.nowPlaying(ctx);
+      case 'audio.play': return await e.playTrack(ctx, a.track, a.options);
+      case 'audio.stop': return await e.stopAudio(ctx, a.options);
+      case 'audio.ambience': return await e.playAmbience(ctx, a.options);
       case 'combat.get': return await e.viewCombat(ctx);
       case 'combat.start': return await e.startCombat(ctx, a);
       case 'combat.update': return await e.updateCombat(ctx, a);

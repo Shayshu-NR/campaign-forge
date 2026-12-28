@@ -87,6 +87,13 @@ const PRELUDE = `
       advance: (amount) => call('calendar.advance', { amount }),
       set: (time) => call('calendar.set', { time }),
     },
+    audio: {
+      tracks: () => call('audio.tracks'),
+      current: () => call('audio.current'),
+      play: (track, options) => call('audio.play', { track, options }),
+      stop: (options) => call('audio.stop', { options }),
+      ambience: (options) => call('audio.ambience', { options }),
+    },
     sessions: {
       list: () => call('sessions.list'),
       current: () => call('sessions.list').find((s) => s.status === 'running') || null,

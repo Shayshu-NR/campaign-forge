@@ -1,3 +1,4 @@
+import type { NowPlaying, Track } from './audio.js';
 import type { Calendar } from './calendar.js';
 import type { Template } from './template.js';
 /** Shared domain types. Everything here is game-system agnostic: sheets are free-form data. */
@@ -29,6 +30,8 @@ export interface Campaign {
   calendar: Calendar;
   /** Game time, in minutes since the start of year 1 of the calendar. */
   time: number;
+  /** The music or ambience playing for everyone at the table. */
+  audio: NowPlaying;
   /** Only present for GMs. */
   inviteCode?: string;
 }
@@ -62,6 +65,8 @@ export interface GridMap {
   cols: number;
   rows: number;
   backgroundUrl: string | null;
+  /** The track that starts playing when this map is put on the table. */
+  ambienceTrackId: string | null;
   fogEnabled: boolean;
   /** Revealed cells as "x,y" keys. Only meaningful when fogEnabled. */
   revealed: string[];
@@ -201,6 +206,8 @@ export interface Snapshot {
   entities: Entity[];
   templates: Template[];
   sessions: Session[];
+  /** Game masters get every track; everyone else only the one that is playing. */
+  tracks: Track[];
   maps: GridMap[];
   tokens: Token[];
   combat: Combat;

@@ -1,14 +1,15 @@
+import { SILENCE } from './audio.js';
 import { DEFAULT_CALENDAR } from './calendar.js';
 import { describe, expect, it } from 'vitest';
 import { applyEvent } from './state.js';
 import { EMPTY_COMBAT, tokenVisibleToPlayers, type GameEvent, type GridMap, type Snapshot, type Token } from './types.js';
 
 const base: Snapshot = {
-  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, time: 0 },
+  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, time: 0, audio: SILENCE },
   role: 'player',
   me: { id: 'u', username: 'u' },
   members: [],
-  entities: [], templates: [], sessions: [],
+  entities: [], templates: [], sessions: [], tracks: [],
   maps: [],
   tokens: [],
   combat: EMPTY_COMBAT,
@@ -23,7 +24,7 @@ const token = (over: Partial<Token> = {}): Token => ({
   imageUrl: null, sight: 0, light: 0, darkvision: 0, ...over,
 });
 const map = (over: Partial<GridMap> = {}): GridMap => ({
-  id: 'm1', campaignId: 'c', parentId: null, name: 'Cave', cols: 10, rows: 10, backgroundUrl: null,
+  id: 'm1', campaignId: 'c', parentId: null, name: 'Cave', cols: 10, rows: 10, backgroundUrl: null, ambienceTrackId: null,
   fogEnabled: false, revealed: [], walls: [], gridType: 'square', cellUnits: 5, unitName: 'ft', vision: false, dark: false,
   visible: [], drawings: [], ...over,
 });

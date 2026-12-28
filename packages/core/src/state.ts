@@ -1,3 +1,4 @@
+import type { Track } from './audio.js';
 import type { Template } from './template.js';
 import type { Combat, Entity, GameEvent, GridMap, Snapshot, Token } from './types.js';
 
@@ -50,6 +51,12 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
   } else if (domain === 'session') {
     if (event.type === 'session.deleted') next.sessions = without(next.sessions, p.id);
     else if (p.session) next.sessions = upsert(next.sessions, p.session);
+  } else if (domain === 'audio') {
+    if (p.audio) next.campaign = { ...next.campaign, audio: p.audio };
+    if (p.track) next.tracks = upsert(next.tracks, p.track as Track);
+  } else if (domain === 'track') {
+    if (p.removed || event.type === 'track.deleted') next.tracks = without(next.tracks, p.id);
+    else if (p.track) next.tracks = upsert(next.tracks, p.track as Track);
   } else if (domain === 'time') {
     if (typeof p.time === 'number') next.campaign = { ...next.campaign, time: p.time };
   } else if (domain === 'history') {
