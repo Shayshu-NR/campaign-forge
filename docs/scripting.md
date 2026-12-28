@@ -65,6 +65,7 @@ receives `{ seq, type, payload, actor, ts }`; `actor.type` is `'user'`, `'script
 | `template.saved`, `template.deleted` | `{ template }`, `{ id }` |
 | `time.advanced` | `{ time, by, date }`: the clock moved `by` game minutes (negative when it went back) |
 | `audio.changed` | `{ audio, track }`: the table's music changed. `track` is `null` when it went quiet |
+| `audio.effect` | `{ track, volume }`: a sound effect played over the music |
 | `session.started`, `session.ended`, `session.saved` | `{ session }` |
 
 Events about scripts themselves (`script.*`) and about undo (`history.*`) do not reach scripts.
@@ -83,7 +84,7 @@ The full signatures are in [`sdk/campaign-forge.d.ts`](../sdk/campaign-forge.d.t
 | `combat` | `get()`, `start(combatants)`, `update(combatants)`, `next()`, `end()` |
 | `campaign` | `get()`, `members()`, `setActiveMap(mapId)`, `me()`: who the script acts as |
 | `calendar` | `now()`, `advance({ years?, days?, hours?, minutes? })`, `set(time)` |
-| `audio` | `tracks()`, `current()`, `play(nameOrId, { volume?, fadeIn?, fadeOut?, restart? })`, `stop({ fadeOut? })`, `ambience(options?)`: back to the map's own ambience |
+| `audio` | `tracks()`, `current()`, `play(nameOrId, { volume?, fadeIn?, fadeOut?, restart? })`, `effect(nameOrId, { volume? })`: once, over the music, `stop({ fadeOut? })`, `ambience(options?)`: back to the map's own ambience |
 | `sessions` | `list()`, `current()`: the session being played, or `null` |
 | `templates` | `list()` |
 | `compendium` | `search(query, { kind?, pack?, limit? })`, `get(id)`, `find(name, kind?)`, `add(id, overrides?)`: copies an entry into the campaign as a sheet |
@@ -107,6 +108,17 @@ on('token.moved', (event) => {
   const inLair = tokens.list(event.payload.token.mapId).some((t) => t.entityId && t.x >= 10 && t.y <= 4);
   if (inLair) audio.play('Boss theme', { fadeIn: 0.5, fadeOut: 4 });
   else audio.ambience({ fadeOut: 6 });
+});
+```
+
+Sound effects are a second layer. `audio.effect('Trap click')` plays a track once over whatever
+music is running and leaves the music alone; several effects can overlap. Unlike `audio.play`, it
+plays every time it is called, so guard it yourself:
+
+```ts
+on('token.moved', (event) => {
+  const { x, y } = event.payload.token;
+  if (x === 4 && y === 4) audio.effect('Trap click', { volume: 0.7 });
 });
 ```
 

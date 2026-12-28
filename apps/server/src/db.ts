@@ -280,6 +280,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE maps ADD COLUMN ambience_track_id TEXT;
   ALTER TABLE campaigns ADD COLUMN audio TEXT NOT NULL DEFAULT '';
   `,
+  // 10: sound effects, which play over the music
+  `
+  ALTER TABLE tracks ADD COLUMN kind TEXT NOT NULL DEFAULT 'music';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

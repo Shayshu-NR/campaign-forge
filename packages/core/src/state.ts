@@ -53,7 +53,8 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
     else if (p.session) next.sessions = upsert(next.sessions, p.session);
   } else if (domain === 'audio') {
     if (p.audio) next.campaign = { ...next.campaign, audio: p.audio };
-    if (p.track) next.tracks = upsert(next.tracks, p.track as Track);
+    // A sound effect (audio.effect) is a moment, not a state: nothing to remember.
+    if (event.type === 'audio.changed' && p.track) next.tracks = upsert(next.tracks, p.track as Track);
   } else if (domain === 'track') {
     if (p.removed || event.type === 'track.deleted') next.tracks = without(next.tracks, p.id);
     else if (p.track) next.tracks = upsert(next.tracks, p.track as Track);

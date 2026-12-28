@@ -379,3 +379,6 @@ details.clock summary::-webkit-details-marker { display: none; }
 .tracks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .track { border: 1px solid var(--rule); border-left: 4px solid var(--accent-line); border-radius: 3px; padding: 12px 14px; background: var(--sheet); }
 .track-length { align-self: flex-end; padding-bottom: 8px; white-space: nowrap; }
+.effect-pick { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; max-height: 160px; overflow: auto; }
+.tracks:empty { display: none; }
+.settings section > h2 + p { margin-top: 0; }

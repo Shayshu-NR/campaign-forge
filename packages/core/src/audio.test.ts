@@ -5,7 +5,7 @@ import { applyEvent } from './state.js';
 import { EMPTY_COMBAT, type GameEvent, type Snapshot } from './types.js';
 
 const track = (over: Partial<Track> = {}): Track => ({
-  id: 't1', campaignId: 'c', name: 'Cave drips', assetId: 'a'.repeat(32), url: '/api/assets/a', volume: 0.8, loop: true, loopStart: 0, loopEnd: null, fadeIn: 2, fadeOut: 2, ...over,
+  id: 't1', campaignId: 'c', name: 'Cave drips', kind: 'music', assetId: 'a'.repeat(32), url: '/api/assets/a', volume: 0.8, loop: true, loopStart: 0, loopEnd: null, fadeIn: 2, fadeOut: 2, ...over,
 });
 
 describe('where a track is', () => {
@@ -55,5 +55,11 @@ describe('audio events', () => {
     expect(s.campaign.audio.trackId).toBeNull();
     s = applyEvent(s, ev(4, 'track.deleted', { id: 't1' }));
     expect(s.tracks).toEqual([]);
+    // A sound effect plays and is gone: it changes neither what is playing nor what the player knows about.
+    const before = s.campaign.audio;
+    s = applyEvent(s, ev(5, 'audio.effect', { track: track({ id: 't2', name: 'Door creak', kind: 'effect' }), volume: null }));
+    expect(s.campaign.audio).toBe(before);
+    expect(s.tracks).toEqual([]);
+    expect(s.lastSeq).toBe(5);
   });
 });

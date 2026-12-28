@@ -1,12 +1,18 @@
 /**
- * Ambience and music. A track is an uploaded audio file plus how to play it: volume, whether and
- * where it loops, and how long it takes to fade in and out. A campaign plays one track at a time
- * for everyone at the table.
+ * Music, ambience and sound effects. A track is an uploaded audio file plus how to play it: volume,
+ * whether and where it loops, and how long it takes to fade in and out. A campaign plays one piece
+ * of music or ambience at a time for everyone at the table, and any number of sound effects over it.
  */
+export const TRACK_KINDS = ['music', 'effect'] as const;
 export interface Track {
   id: string;
   campaignId: string;
   name: string;
+  /**
+   * 'music' is music or ambience: it plays until something replaces it. 'effect' is a sound effect:
+   * it plays once, over the music, and several can sound at the same time.
+   */
+  kind: (typeof TRACK_KINDS)[number];
   /** The uploaded audio file. */
   assetId: string;
   url: string;

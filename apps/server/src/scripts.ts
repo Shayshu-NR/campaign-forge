@@ -260,6 +260,7 @@ export class ScriptRunner {
       case 'audio.tracks': return await e.listTracks(ctx);
       case 'audio.current': return await e.nowPlaying(ctx);
       case 'audio.play': return await e.playTrack(ctx, a.track, a.options);
+      case 'audio.effect': return await e.playEffect(ctx, a.track, a.options);
       case 'audio.stop': return await e.stopAudio(ctx, a.options);
       case 'audio.ambience': return await e.playAmbience(ctx, a.options);
       case 'combat.get': return await e.viewCombat(ctx);

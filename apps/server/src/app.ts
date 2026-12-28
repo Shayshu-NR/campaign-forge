@@ -187,6 +187,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   }));
   app.get('/api/campaigns/:cid/audio', inCampaign((ctx) => engine.nowPlaying(ctx)));
   app.post('/api/campaigns/:cid/audio/play', inCampaign((ctx, req) => engine.playTrack(ctx, body(req).track, body(req))));
+  app.post('/api/campaigns/:cid/audio/effect', inCampaign((ctx, req) => engine.playEffect(ctx, body(req).track, body(req))));
   app.post('/api/campaigns/:cid/audio/stop', inCampaign((ctx, req) => engine.stopAudio(ctx, body(req))));
   app.post('/api/campaigns/:cid/audio/ambience', inCampaign((ctx, req) => engine.playAmbience(ctx, body(req))));
 

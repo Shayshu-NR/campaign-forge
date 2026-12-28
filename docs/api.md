@@ -86,17 +86,20 @@ Formula fields are worked out by the server after every change and stored in `da
 
 ### Music and ambience
 
-One track plays at a time, for everyone in the campaign. A track is an uploaded audio file plus
-how it plays.
+One piece of music or ambience plays at a time, for everyone in the campaign, and sound effects
+play once over it. A track is an uploaded audio file plus how it plays. Its `kind` (`music` or
+`effect`) decides where it is listed and its starting settings: music loops and fades by default,
+an effect does neither.
 
 | Method and path | Does | Who |
 |---|---|---|
 | `GET /campaigns/:cid/tracks` | The tracks. Game masters get all of them; everyone else only the one that is playing. | Member |
-| `POST /campaigns/:cid/tracks` | `{ assetId, name, volume?, loop?, loopStart?, loopEnd?, fadeIn?, fadeOut? }`. `assetId` is an audio upload. | GM |
+| `POST /campaigns/:cid/tracks` | `{ assetId, name, kind?: "music" \| "effect", volume?, loop?, loopStart?, loopEnd?, fadeIn?, fadeOut? }`. `assetId` is an audio upload. | GM |
 | `PATCH`, `DELETE /campaigns/:cid/tracks/:id` | Change a track's settings; delete it and its file | GM |
 | `GET /campaigns/:cid/audio` | What is playing: `{ trackId, startedAt, volume, fadeIn, fadeOut, track }` | Member |
 | `POST /campaigns/:cid/audio/play` | `{ track, volume?, fadeIn?, fadeOut?, restart? }`. `track` is a name or id. Does nothing if that track is already playing, unless `restart`. | GM |
-| `POST /campaigns/:cid/audio/stop` | `{ fadeOut? }` | GM |
+| `POST /campaigns/:cid/audio/effect` | `{ track, volume? }`. Plays the track once for everyone, over the music and without changing it. Any number can overlap. | GM |
+| `POST /campaigns/:cid/audio/stop` | `{ fadeOut? }`. Stops the music; effects already playing finish by themselves. | GM |
 | `POST /campaigns/:cid/audio/ambience` | Back to the ambience of the map on the table, or quiet if it has none | GM |
 
 Track settings: `volume` is 0 to 1. `loop` (default true) repeats the track; `loopStart` and
@@ -104,6 +107,9 @@ Track settings: `volume` is 0 to 1. `loop` (default true) repeats the track; `lo
 (`loopEnd: null` means the end of the file). `fadeIn` and `fadeOut` are seconds, up to 60. The
 options on `play` override the track's own settings for that play: `fadeIn` for the new track,
 `fadeOut` for whatever it replaces.
+
+A sound effect is sent to everyone connected as an `audio.effect` event (`{ track, volume }`) and
+is not stored as state, so someone who connects afterwards does not hear it.
 
 A map's `ambienceTrackId` starts that track when the map is put on the table. A map without one
 is quiet. Exports carry tracks' settings but not the audio files, which stay on the server.

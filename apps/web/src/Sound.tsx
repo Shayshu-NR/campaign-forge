@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { loopRegion, playbackOffset, type NowPlaying, type Track } from '@campaign-forge/core';
-import { api, uploadAudio } from './api';
+import { api, onLiveEvent, uploadAudio } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
 
@@ -20,6 +20,8 @@ class Player {
   private buffers = new Map<string, Promise<AudioBuffer>>();
   private voice: Voice | null = null;
   private previewVoice: Voice | null = null;
+  /** Sound effects in the air right now. */
+  private effects = new Set<Voice>();
   private wanted = '';
   private last: { audio: NowPlaying; track: Track | undefined } | null = null;
   private listeners = new Set<() => void>();
@@ -54,7 +56,8 @@ class Player {
 
   /** Sound off: stop at once and let go of the audio device. */
   stop() {
-    for (const v of [this.voice, this.previewVoice]) if (v) this.fade(v, 0.05);
+    for (const v of [this.voice, this.previewVoice, ...this.effects]) if (v) this.fade(v, 0.05);
+    this.effects.clear();
     this.voice = this.previewVoice = null;
     this.previewing = null;
     this.wanted = '';
@@ -165,6 +168,28 @@ class Player {
     this.set('playing');
   }
 
+  /** Plays a track once, over the music and over any other effects, leaving them all alone. */
+  async effect(track: Track, volume: number | null) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    let buffer: AudioBuffer;
+    try {
+      buffer = await this.load(track.url);
+    } catch {
+      return;
+    }
+    if (this.ctx !== ctx || !this.table) return;
+    // A runaway script should not be able to stack sounds without end: the oldest gives way.
+    if (this.effects.size >= MAX_EFFECTS) {
+      const oldest = this.effects.values().next().value!;
+      this.fade(oldest, 0.05);
+      this.effects.delete(oldest);
+    }
+    const voice = this.begin(buffer, { ...track, loop: false }, volume ?? track.volume, 0, track.fadeIn, this.table, track.id);
+    voice.source.onended = () => void this.effects.delete(voice);
+    this.effects.add(voice);
+  }
+
   /** Plays a track in this browser only, with settings that may not be saved yet. The table's music steps back meanwhile. */
   async preview(id: string, settings: Settings, from: 'start' | 'loop') {
     if (!this.ctx) this.start();
@@ -197,6 +222,7 @@ class Player {
   }
 }
 
+const MAX_EFFECTS = 12;
 const player = new Player();
 const PREF = 'campaign-forge-sound';
 interface Pref { on: boolean; volume: number }
@@ -222,7 +248,8 @@ export function SoundControl({ snap, base }: PanelProps) {
   const { audio } = snap.campaign;
   const track = snap.tracks.find((t) => t.id === audio.trackId);
   const isGm = snap.role === 'gm';
-  const tracks = byName(snap.tracks);
+  const tracks = byName(snap.tracks).filter((t) => t.kind === 'music');
+  const effects = byName(snap.tracks).filter((t) => t.kind === 'effect');
   const save = (next: Pref) => {
     setPref(next);
     try {
@@ -246,6 +273,10 @@ export function SoundControl({ snap, base }: PanelProps) {
   useEffect(() => {
     void player.play(audio, track);
   }, [audio.trackId, audio.startedAt, audio.volume, track?.volume, track?.loop, track?.loopStart, track?.loopEnd, track?.fadeOut, track?.url]);
+  // Sound effects are moments: played as they arrive, never replayed from history.
+  useEffect(() => onLiveEvent((e) => {
+    if (e.type === 'audio.effect' && e.campaignId === snap.campaign.id && e.payload?.track) void player.effect(e.payload.track, e.payload.volume ?? null);
+  }), [snap.campaign.id]);
   // Leaving the campaign ends its music.
   useEffect(() => () => player.stop(), [snap.campaign.id]);
 
@@ -262,7 +293,7 @@ export function SoundControl({ snap, base }: PanelProps) {
       <div className="clock-menu stack">
         <label className="check">
           <input type="checkbox" checked={pref.on} onChange={(e) => { save({ ...pref, on: e.target.checked }); if (e.target.checked) player.start(); else player.stop(); }} />
-          Play this campaign’s music and ambience
+          Play this campaign’s music and sound effects
         </label>
         <label>Your volume
           <input type="range" min={0} max={1} step={0.05} value={pref.volume} disabled={!pref.on} onChange={(e) => save({ ...pref, volume: Number(e.target.value) })} />
@@ -275,8 +306,8 @@ export function SoundControl({ snap, base }: PanelProps) {
           <>
             <h3>Play for everyone</h3>
             {error && <p className="error" role="alert">{error}</p>}
-            {snap.tracks.length === 0
-              ? <p className="muted">No tracks yet. <a href={`#/c/${snap.campaign.id}/settings`}>Add audio in Settings.</a></p>
+            {tracks.length === 0
+              ? <p className="muted">No music yet. <a href={`#/c/${snap.campaign.id}/settings`}>Add audio in Settings.</a></p>
               : (
                 <ul className="track-pick">
                   {tracks.map((t) => (
@@ -288,7 +319,15 @@ export function SoundControl({ snap, base }: PanelProps) {
               <button type="button" disabled={busy || !audio.trackId} onClick={() => play('stop')}>Stop the music</button>
               <button type="button" disabled={busy} onClick={() => play('ambience')}>Back to the map’s ambience</button>
             </div>
-            <p className="muted">Each map can have its own ambience (Map settings), and scripts can change the music with audio.play. <a href={`#/c/${snap.campaign.id}/settings`}>Tune tracks in Settings.</a></p>
+            {effects.length > 0 && (
+              <>
+                <h3>Sound effects</h3>
+                <ul className="effect-pick">
+                  {effects.map((t) => <li key={t.id}><button type="button" onClick={() => play('effect', { track: t.id })}>{t.name}</button></li>)}
+                </ul>
+              </>
+            )}
+            <p className="muted">Sound effects play once, over the music. Each map can have its own ambience (Map settings), and scripts can use audio.play and audio.effect. <a href={`#/c/${snap.campaign.id}/settings`}>Tune tracks in Settings.</a></p>
           </>
         )}
       </div>
@@ -316,6 +355,7 @@ function useDuration(url: string): number | null {
 
 /** One track's settings. Preview plays what is in the form, saved or not, in this browser only. */
 function TrackEditor({ track, base, playing }: { track: Track; base: string; playing: boolean }) {
+  const music = track.kind === 'music';
   const [name, setName] = useState(track.name);
   const [volume, setVolume] = useState(track.volume);
   const [loop, setLoop] = useState(track.loop);
@@ -327,7 +367,7 @@ function TrackEditor({ track, base, playing }: { track: Track; base: string; pla
   const { error, busy, run } = useAction();
   const { previewing } = usePlayer();
   const duration = useDuration(track.url);
-  const settings = { name, volume, loop, loopStart: Number(loopStart) || 0, loopEnd: Number(loopEnd) > 0 ? Number(loopEnd) : null, fadeIn, fadeOut };
+  const settings = { name, volume, loop: music && loop, loopStart: Number(loopStart) || 0, loopEnd: Number(loopEnd) > 0 ? Number(loopEnd) : null, fadeIn, fadeOut };
   const dirty = (Object.keys(settings) as (keyof typeof settings)[]).some((k) => settings[k] !== track[k]);
   const beyond = duration !== null && ((settings.loopEnd ?? 0) > duration || settings.loopStart >= duration);
   const preview = (from: 'start' | 'loop') => run(() => player.preview(track.id, { ...settings, url: track.url }, from));
@@ -346,11 +386,18 @@ function TrackEditor({ track, base, playing }: { track: Track; base: string; pla
           <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} />
         </label>
         <div className="row">
+          <label>Plays as
+            <select value={track.kind} disabled={busy || playing} title={playing ? 'Stop the music before changing this' : ''}
+              onChange={(e) => run(() => api('PATCH', `${base}/tracks/${track.id}`, e.target.value === 'effect' ? { kind: 'effect', loop: false } : { kind: 'music' }))}>
+              <option value="music">Music or ambience</option>
+              <option value="effect">A sound effect</option>
+            </select>
+          </label>
           {seconds('Fade in, seconds', fadeIn, setFadeIn, 'How long the track takes to reach full volume when it starts')}
           {seconds('Fade out, seconds', fadeOut, setFadeOut, 'How long it takes to fall silent when it stops or another track replaces it')}
         </div>
-        <label className="check"><input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} />Loop until something else plays</label>
-        {loop && (
+        {music && <label className="check"><input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} />Loop until something else plays</label>}
+        {music && loop && (
           <>
             <div className="row">
               <label>Loop back to, seconds<input type="number" min={0} step="any" value={loopStart} placeholder="0, the start" onChange={(e) => setLoopStart(e.target.value)} /></label>
@@ -368,45 +415,58 @@ function TrackEditor({ track, base, playing }: { track: Track; base: string; pla
           {previewing === track.id
             ? <button type="button" onClick={() => player.endPreview(fadeOut)}>Stop preview</button>
             : <button type="button" onClick={() => preview('start')}>Preview</button>}
-          {loop && <button type="button" onClick={() => preview('loop')} title="Plays the last few seconds before the loop point, then the jump back">Hear the loop join</button>}
+          {music && loop && <button type="button" onClick={() => preview('loop')} title="Plays the last few seconds before the loop point, then the jump back">Hear the loop join</button>}
           {saved && !dirty && <span className="ok" role="status">Saved</span>}
           <span className="spacer" />
-          <button type="button" disabled={busy || dirty} title={dirty ? 'Save your changes first' : ''} onClick={() => run(() => api('POST', `${base}/audio/play`, { track: track.id, restart: true }))}>Play for everyone</button>
+          <button type="button" disabled={busy || dirty} title={dirty ? 'Save your changes first' : ''} onClick={() => run(() => (music ? api('POST', `${base}/audio/play`, { track: track.id, restart: true }) : api('POST', `${base}/audio/effect`, { track: track.id })))}>Play for everyone</button>
           <button type="button" className="danger" disabled={busy}
-            onClick={() => confirm(`Delete "${track.name}"? Maps that use it as ambience will go quiet.`) && run(() => api('DELETE', `${base}/tracks/${track.id}`))}>Delete</button>
+            onClick={() => confirm(music ? `Delete "${track.name}"? Maps that use it as ambience will go quiet.` : `Delete "${track.name}"?`) && run(() => api('DELETE', `${base}/tracks/${track.id}`))}>Delete</button>
         </div>
       </form>
     </li>
   );
 }
 
-/** The campaign's music library. Game masters only. */
+/** The campaign's music and sound effects. Game masters only. */
 export function TrackSettings({ snap, base }: PanelProps) {
   const { error, busy, run } = useAction();
-  const add = (files: FileList | null) => files?.length && run(async () => {
+  const add = (kind: Track['kind'], files: FileList | null) => files?.length && run(async () => {
     for (const file of [...files]) {
       const assetId = await uploadAudio(base, file);
-      await api('POST', `${base}/tracks`, { assetId, name: file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 80) || 'Track' });
+      await api('POST', `${base}/tracks`, { assetId, kind, name: file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 80) || 'Track' });
     }
   });
+  const upload = (kind: Track['kind'], label: string) => (
+    <div className="row">
+      <label className="file-button">{busy ? 'Uploading…' : label}
+        <input type="file" multiple accept="audio/*,.mp3,.ogg,.oga,.wav,.flac,.m4a,.aac" disabled={busy} onChange={(e) => { add(kind, e.target.files); e.target.value = ''; }} />
+      </label>
+      <span className="muted">MP3, OGG, WAV, FLAC or M4A, up to 25 MB each.</span>
+    </div>
+  );
+  const list = (kind: Track['kind']) => (
+    <ul className="tracks">
+      {byName(snap.tracks).filter((t) => t.kind === kind).map((t) => <TrackEditor key={`${t.id}:${t.kind}`} track={t} base={base} playing={t.id === snap.campaign.audio.trackId} />)}
+    </ul>
+  );
   return (
     <section>
       <h2>Music and ambience</h2>
       <p className="muted">
-        One track plays at a time, for everyone at the table. Give a map its ambience in Map settings, pick a track from the sound menu
-        in the top bar, or let a script change it, for example when someone walks into the boss room. Players only ever learn the name of
-        the track that is playing.
+        One piece of music or ambience plays at a time, for everyone at the table. Give a map its ambience in Map settings, pick a track
+        from the sound menu in the top bar, or let a script change it, for example when someone walks into the boss room. Players only
+        ever learn the name of the track that is playing.
       </p>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="row">
-        <label className="file-button">{busy ? 'Uploading…' : 'Add audio files'}
-          <input type="file" multiple accept="audio/*,.mp3,.ogg,.oga,.wav,.flac,.m4a,.aac" disabled={busy} onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
-        </label>
-        <span className="muted">MP3, OGG, WAV, FLAC or M4A, up to 25 MB each.</span>
-      </div>
-      <ul className="tracks">
-        {byName(snap.tracks).map((t) => <TrackEditor key={t.id} track={t} base={base} playing={t.id === snap.campaign.audio.trackId} />)}
-      </ul>
+      {upload('music', 'Add music or ambience')}
+      {list('music')}
+      <h2>Sound effects</h2>
+      <p className="muted">
+        A sound effect plays once, over the music, without interrupting it: a door, a thunderclap, a roar. Several can sound at once.
+        Play them from the sound menu, or from a script with audio.effect.
+      </p>
+      {upload('effect', 'Add sound effects')}
+      {list('effect')}
     </section>
   );
 }

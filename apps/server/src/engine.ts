@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  applyEvent, calendarError, MAX_FADE_SECONDS, SILENCE, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  applyEvent, calendarError, MAX_FADE_SECONDS, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track,
 } from '@campaign-forge/core';
@@ -161,7 +161,7 @@ const mapFromRow = (r: any): GridMap => ({
   visible: JSON.parse(r.visible), drawings: JSON.parse(r.drawings),
 });
 const trackFromRow = (r: any): Track => ({
-  id: r.id, campaignId: r.campaign_id, name: r.name, assetId: r.asset_id, url: `/api/assets/${r.asset_id}`,
+  id: r.id, campaignId: r.campaign_id, name: r.name, kind: r.kind === 'effect' ? 'effect' : 'music', assetId: r.asset_id, url: `/api/assets/${r.asset_id}`,
   volume: Number(r.volume), loop: !!r.looping, loopStart: Number(r.loop_start), loopEnd: r.loop_end === null ? null : Number(r.loop_end),
   fadeIn: Number(r.fade_in), fadeOut: Number(r.fade_out),
 });
@@ -1156,25 +1156,31 @@ export class Engine {
       given[key] === undefined ? before?.[key] ?? fallback : read(given[key]);
     const assetId = before?.assetId ?? str(given.assetId, 'assetId', 32);
     if (!/^[0-9a-f]{32}$/.test(assetId)) throw new HttpError(400, '"assetId" must be the id of an uploaded audio file');
+    // A new sound effect starts out as a one-shot with no fades; music starts out as a gentle loop.
+    const kind = pick('kind', 'music', (v) => oneOf(v, 'kind', TRACK_KINDS));
+    const music = kind === 'music';
     const track: Track = {
-      id: before?.id ?? newId(), campaignId: ctx.campaignId, assetId, url: `/api/assets/${assetId}`,
+      id: before?.id ?? newId(), campaignId: ctx.campaignId, assetId, url: `/api/assets/${assetId}`, kind,
       name: pick('name', '', (v) => str(v, 'name', 80)),
       volume: pick('volume', 1, (v) => within(v, 'volume', 0, 1)),
-      loop: pick('loop', true, (v) => !!v),
+      loop: pick('loop', music, (v) => !!v),
       loopStart: pick('loopStart', 0, (v) => within(v, 'loopStart', 0, 86400)),
       loopEnd: given.loopEnd === undefined ? before?.loopEnd ?? null : given.loopEnd === null || given.loopEnd === 0 ? null : within(given.loopEnd, 'loopEnd', 0, 86400),
-      fadeIn: pick('fadeIn', 2, (v) => within(v, 'fadeIn', 0, MAX_FADE_SECONDS)),
-      fadeOut: pick('fadeOut', 2, (v) => within(v, 'fadeOut', 0, MAX_FADE_SECONDS)),
+      fadeIn: pick('fadeIn', music ? 2 : 0, (v) => within(v, 'fadeIn', 0, MAX_FADE_SECONDS)),
+      fadeOut: pick('fadeOut', music ? 2 : 0, (v) => within(v, 'fadeOut', 0, MAX_FADE_SECONDS)),
     };
     if (!track.name) throw new HttpError(400, 'A track needs a name');
     if (track.loopEnd !== null && track.loopEnd <= track.loopStart) throw new HttpError(400, 'The loop must end after it starts');
     const count = (await this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks WHERE campaign_id = ?', [ctx.campaignId]))!.n;
     if (!before && count >= MAX_TRACKS) throw new HttpError(400, `A campaign can hold ${MAX_TRACKS} tracks. Delete some first.`);
     await this.upsert('tracks', {
-      id: track.id, campaign_id: track.campaignId, name: track.name, asset_id: track.assetId, volume: track.volume, looping: track.loop ? 1 : 0,
+      id: track.id, campaign_id: track.campaignId, name: track.name, kind: track.kind, asset_id: track.assetId, volume: track.volume, looping: track.loop ? 1 : 0,
       loop_start: track.loopStart, loop_end: track.loopEnd, fade_in: track.fadeIn, fade_out: track.fadeOut,
       created_at: Date.now(),
     });
+    // A track that became a sound effect can no longer be a map's ambience.
+    if (before?.kind === 'music' && kind === 'effect')
+      for (const m of await this.listMapsRaw(ctx.campaignId)) if (m.ambienceTrackId === track.id) await this.updateMap(ctx, m.id, { ambienceTrackId: null });
     // Players hear about a track only while it is the one playing.
     const playing = (await this.campaign(ctx.campaignId, false)).audio.trackId === track.id;
     await this.emit(ctx, 'track.saved', { track }, vis(playing ? { track } : undefined));
@@ -1221,6 +1227,18 @@ export class Engine {
     const now = await this.nowPlaying(ctx);
     if (now.trackId === track.id && !restart && (o.volume === null || o.volume === now.volume)) return now;
     return await this.setAudio(ctx, { trackId: track.id, startedAt: 0, ...o }, track);
+  }
+
+  /**
+   * Plays a track once for everyone, over whatever music is playing and without disturbing it.
+   * Any number can sound at the same time. It is a moment, not a state: someone who joins a
+   * second later does not hear it. Options: `volume`.
+   */
+  async playEffect(ctx: Ctx, ref: unknown, options?: any) {
+    const track = await this.track(ctx, ref);
+    const { volume } = this.fades(options);
+    await this.emit(ctx, 'audio.effect', { track, volume });
+    return { track, volume };
   }
 
   async stopAudio(ctx: Ctx, options?: any) {

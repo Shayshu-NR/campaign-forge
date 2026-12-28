@@ -108,6 +108,8 @@ interface EventPayloads {
   'time.advanced': { time: number; by: number; date: GameDate };
   /** The table's music changed. `track` is null when it went quiet. */
   'audio.changed': { audio: NowPlaying; track: Track | null };
+  /** A sound effect played once, over the music. `volume` is null for the track's own. */
+  'audio.effect': { track: Track; volume: number | null };
   'track.saved': { track: Track };
   'track.deleted': { id: string };
   'session.started': { session: Session };
@@ -178,6 +180,8 @@ declare const calendar: {
 interface Track {
   id: string;
   name: string;
+  /** 'music' plays until something replaces it. 'effect' plays once, over the music. */
+  kind: 'music' | 'effect';
   url: string;
   /** 0 (silent) to 1 (as recorded). */
   volume: number;
@@ -213,8 +217,9 @@ interface PlayOptions {
 }
 
 /**
- * Music and ambience. One track plays at a time, for everyone at the table. Changing it needs
- * game master permissions and raises `audio.changed`.
+ * Music, ambience and sound effects, for everyone at the table. One piece of music or ambience
+ * plays at a time; sound effects play once over it, as many at a time as you like. All of it
+ * needs game master permissions.
  */
 declare const audio: {
   /** The campaign's tracks. A player's script sees only the one that is playing. */
@@ -225,7 +230,12 @@ declare const audio: {
    * does nothing, so it is safe to call on every `token.moved`.
    */
   play(track: string, options?: PlayOptions): NowPlaying & { track: Track | null };
-  /** Fades the music out. */
+  /**
+   * Plays a track once over the music, without interrupting it: a door, a thunderclap, a roar.
+   * Raises `audio.effect`. Any track works, whatever its kind; its loop setting is ignored.
+   */
+  effect(track: string, options?: { volume?: number }): { track: Track; volume: number | null };
+  /** Fades the music out. Sound effects already playing finish by themselves. */
   stop(options?: { fadeOut?: number }): NowPlaying & { track: Track | null };
   /** Goes back to the ambience of the map on the table, or to quiet if it has none. */
   ambience(options?: PlayOptions): NowPlaying & { track: Track | null };

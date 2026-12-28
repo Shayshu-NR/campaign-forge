@@ -29,6 +29,7 @@ export async function uploadImage(base: string, file: File): Promise<string> {
 
 /** Uploads an audio file to a campaign and returns its id, for making a track from. */
 export async function uploadAudio(base: string, file: File): Promise<string> {
+  if (file.size > 25 * 1024 * 1024) throw new Error(`"${file.name}" is larger than 25 MB`);
   const res = await fetch(`/api${base}/assets`, {
     method: 'POST', body: file,
     headers: { 'Content-Type': file.type.startsWith('audio/') ? file.type : 'audio/mpeg', Authorization: `Bearer ${getToken()}` },
@@ -36,6 +37,16 @@ export async function uploadAudio(base: string, file: File): Promise<string> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(res.status === 413 ? `"${file.name}" is larger than 25 MB` : data.error ?? `Upload failed (${res.status})`);
   return data.id;
+}
+
+/**
+ * Things that happen and are gone, such as a sound effect, cannot be read back from the snapshot.
+ * Listeners here are told about each event as it arrives live (not ones caught up on after a reconnect).
+ */
+const liveListeners = new Set<(e: GameEvent) => void>();
+export function onLiveEvent(fn: (e: GameEvent) => void) {
+  liveListeners.add(fn);
+  return () => void liveListeners.delete(fn);
 }
 
 /**
@@ -88,7 +99,10 @@ export function useCampaign(id: string) {
           // have been told about, so start again from a fresh snapshot.
           ws!.close();
         } else if (buffer) buffer.push(e);
-        else apply([e]);
+        else {
+          apply([e]);
+          liveListeners.forEach((fn) => fn(e));
+        }
       };
       ws.onclose = () => {
         setLive(false);

@@ -361,7 +361,9 @@ function TokenEditor({ token, base, entities, showVision, onDone }: { token: Tok
 }
 
 /** Creates a map, or edits `map` when one is given. */
-function MapForm({ base, map, parentId, first, tracks = [] }: { base: string; map?: GridMap; parentId?: string; first?: boolean; tracks?: Track[] }) {
+function MapForm({ base, map, parentId, first, tracks: allTracks = [] }: { base: string; map?: GridMap; parentId?: string; first?: boolean; tracks?: Track[] }) {
+  // Sound effects play once, so only music and ambience can be a map's background.
+  const tracks = allTracks.filter((t) => t.kind === 'music');
   const [name, setName] = useState(map?.name ?? '');
   const [cols, setCols] = useState(map?.cols ?? 24);
   const [rows, setRows] = useState(map?.rows ?? 16);

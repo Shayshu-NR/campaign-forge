@@ -91,6 +91,7 @@ const PRELUDE = `
       tracks: () => call('audio.tracks'),
       current: () => call('audio.current'),
       play: (track, options) => call('audio.play', { track, options }),
+      effect: (track, options) => call('audio.effect', { track, options }),
       stop: (options) => call('audio.stop', { options }),
       ambience: (options) => call('audio.ambience', { options }),
     },

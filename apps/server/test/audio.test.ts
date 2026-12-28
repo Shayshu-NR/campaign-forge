@@ -138,6 +138,57 @@ describe('tracks', () => {
   });
 });
 
+describe('sound effects', () => {
+  it('play over the music without changing it, for everyone', async () => {
+    const { gm, player, base } = await table();
+    const cave = await addTrack(gm, base, 'Cave drips');
+    const creak = await addTrack(gm, base, 'Door creak', { kind: 'effect' });
+    // An effect starts out as a one-shot with no fades; music as a gentle loop.
+    expect(creak).toMatchObject({ kind: 'effect', loop: false, fadeIn: 0, fadeOut: 0 });
+    expect(cave).toMatchObject({ kind: 'music', loop: true, fadeIn: 2, fadeOut: 2 });
+    expect((await gm.call('POST', `${base}/tracks`, { assetId: creak.assetId, name: 'Odd', kind: 'jingle' })).status).toBe(400);
+
+    const started = (await gm.call('POST', `${base}/audio/play`, { track: cave.id })).body;
+    expect((await gm.call('POST', `${base}/audio/effect`, { track: 'door creak', volume: 0.4 })).body).toMatchObject({ track: { id: creak.id }, volume: 0.4 });
+    expect((await gm.call('POST', `${base}/audio/effect`, { track: creak.id })).body.volume).toBeNull();
+    // The music is untouched.
+    expect((await gm.call('GET', `${base}/audio`)).body).toMatchObject({ trackId: cave.id, startedAt: started.startedAt });
+    // Players are sent the effect with everything needed to play it, but it does not join what they hold.
+    const heard = (await player.call('GET', `${base}/events`)).body.filter((e: any) => e.type === 'audio.effect');
+    expect(heard.map((e: any) => [e.payload.track.name, e.payload.track.url, e.payload.volume])).toEqual([['Door creak', creak.url, 0.4], ['Door creak', creak.url, null]]);
+    expect((await player.call('GET', base)).body.tracks.map((t: any) => t.name)).toEqual(['Cave drips']);
+
+    // Turning a map's ambience into a sound effect takes it off the map.
+    const { map } = { map: (await gm.call('GET', base)).body.maps[0] };
+    await gm.call('PATCH', `${base}/maps/${map.id}`, { ambienceTrackId: cave.id });
+    expect((await gm.call('PATCH', `${base}/tracks/${cave.id}`, { kind: 'effect' })).body.kind).toBe('effect');
+    expect((await gm.call('GET', base)).body.maps[0].ambienceTrackId).toBeNull();
+    expect((await player.call('POST', `${base}/audio/effect`, { track: creak.id })).status).toBe(403);
+    expect((await gm.call('POST', `${base}/audio/effect`, { track: 'No such sound' })).status).toBe(404);
+    expect((await gm.call('POST', `${base}/audio/effect`, { track: creak.id, volume: 3 })).status).toBe(400);
+  });
+
+  it('can be played by scripts', async () => {
+    const { gm, player, base, map } = await table();
+    const cave = await addTrack(gm, base, 'Cave drips');
+    await addTrack(gm, base, 'Trap click', { kind: 'effect' });
+    await gm.call('POST', `${base}/audio/play`, { track: cave.id });
+    const token = (await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Nyx', x: 1, y: 1 })).body;
+    await gm.call('POST', `${base}/scripts`, {
+      name: 'Trap', source: `
+        on('token.moved', (e) => { if (e.payload.token.x === 4 && e.payload.token.y === 4) audio.effect('Trap click', { volume: 0.7 }); });
+        on('audio.effect', (e) => chat.send('Heard ' + e.payload.track.name + ' at ' + e.payload.volume));
+      `,
+    });
+    await gm.call('PATCH', `${base}/tokens/${token.id}`, { x: 3, y: 4 });
+    await gm.call('PATCH', `${base}/tokens/${token.id}`, { x: 4, y: 4 });
+    const events = (await player.call('GET', `${base}/events`)).body;
+    expect(events.filter((e: any) => e.type === 'audio.effect')).toHaveLength(1);
+    expect(events.at(-1).payload.text).toBe('Heard Trap click at 0.7');
+    expect(await playing(gm, base)).toBe(cave.id);
+  });
+});
+
 describe('scripts and audio', () => {
   it('change the music when someone steps into the boss room, and back when they leave', async () => {
     const { gm, player, base, map } = await table();
