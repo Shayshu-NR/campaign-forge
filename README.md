@@ -9,6 +9,7 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   targets for a saving throw, and deal half or nothing on a save. Sheets carry conditions.
 - **Maps seen from an angle**: a square grid can be drawn isometric, as diamonds with tokens
   standing on them, to sit over a picture drawn that way. Fog, walls and sight work as usual.
+  `examples/campaigns/isometric-crypt.campaign.json` is a small one to import and try.
 - **Whole campaigns in one file**: export a campaign with its pictures and sounds and import it
   on another server. Notes and sheets can show uploaded pictures.
 - **Live table**: a shared square or hex map with tokens, walls, fog of war, line of sight and

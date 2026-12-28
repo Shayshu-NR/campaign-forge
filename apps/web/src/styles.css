@@ -532,3 +532,6 @@ td .note-picture img { max-width: 160px; }
 /* A token standing on an angled map: the diamond it stands on, in its own colour. */
 .token-foot { fill: currentColor; fill-opacity: 0.35; stroke: currentColor; stroke-width: 0.04; }
 .token.selected .token-foot { stroke: var(--highlight); stroke-width: 0.08; }
+/* Over a picture drawn at an angle the walls are in the picture already, so their cells are only tinted. */
+.board.iso .walls { fill-opacity: 0.14; stroke-opacity: 0.35; }
+.board.iso.tool-wall .walls, .board.iso.tool-unwall .walls { fill-opacity: 0.45; }

@@ -206,7 +206,7 @@ A campaign can hold many maps. Game masters choose which one to look at with the
 
 ## Map settings
 
-**Map settings** opens a window for the current map: its name, grid size, squares or hexes, what one cell measures, a background image (an address or an upload), its ambience, and what players can see. **Add a map** makes a new one.
+**Map settings** opens a window for the current map: its name, grid size, squares or hexes, whether it is seen from straight above or from an angle (isometric), what one cell measures, a background image (an address or an upload), its ambience, and what players can see. **Add a map** makes a new one.
 
 ## Tiles
 

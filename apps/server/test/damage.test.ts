@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { useServer } from './helpers.js';
 
@@ -311,6 +312,22 @@ describe('encounters', () => {
 });
 
 describe('a map seen from an angle', () => {
+  it('comes with an example that imports with its pictures', async () => {
+    const { gm } = await table();
+    const file = JSON.parse(readFileSync(new URL('../../../examples/campaigns/isometric-crypt.campaign.json', import.meta.url), 'utf8'));
+    const made = await gm.call('POST', '/api/campaigns/import', file);
+    expect(made.status).toBe(200);
+    const snap = (await gm.call('GET', `/api/campaigns/${made.body.id}`)).body;
+    expect(snap.maps[0]).toMatchObject({ view: 'iso', gridType: 'square' });
+    expect(snap.maps[0].backgroundUrl).toMatch(/^\/api\/assets\/[0-9a-f]{32}$/);
+    const aldric = snap.tokens.find((t: any) => t.label === 'Aldric');
+    expect(Object.keys(aldric.motion.sprites).sort()).toEqual(['down', 'idle', 'left', 'right', 'up']);
+    // The pictures were uploaded again, so their addresses are not the ones in the file.
+    expect(file.files.some((f: any) => aldric.motion.sprites.down.url.endsWith(f.id))).toBe(false);
+    const fight = await gm.call('POST', `/api/campaigns/${made.body.id}/encounter`, { monsters: [{ name: 'Skeleton', count: 3 }], at: { x: 8, y: 7 } });
+    expect(fight.body.created).toHaveLength(3);
+  });
+
   it('keeps its view and whether its grid is drawn', async () => {
     const { gm, base, map } = await table();
     expect(map).toMatchObject({ view: 'flat', gridShown: true });

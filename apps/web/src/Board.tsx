@@ -109,7 +109,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   const fit = () => {
     const box = scroller.current?.getBoundingClientRect();
     if (!box) return;
-    setZoom(Math.max(8, Math.min(96, Math.floor(Math.min((box.width - 48) / screen.width, (box.height - 48) / screen.height) / (iso ? 0.7 : 1)))));
+    setZoom(Math.max(8, Math.min(96, Math.floor(Math.min((box.width - 48) / screen.width, (box.height - 48) / screen.height)))));
   };
   // A big map opens fitted to the screen; a small one keeps the usual zoom.
   useEffect(() => {
@@ -320,7 +320,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
         </p>
       )}
       <div className="board-scroll" ref={scroller}>
-        <svg ref={svg} className={`board tool-${tool}`} viewBox={`0 0 ${screen.width} ${screen.height}`} width={screen.width * zoom * (iso ? 0.7 : 1)} height={screen.height * zoom * (iso ? 0.7 : 1)}
+        <svg ref={svg} className={`board tool-${tool} ${iso ? 'iso' : ''}`} viewBox={`0 0 ${screen.width} ${screen.height}`} width={screen.width * zoom} height={screen.height * zoom}
           onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => paint && onUp()}>
           <defs>
             <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">

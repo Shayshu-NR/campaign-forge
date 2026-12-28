@@ -280,6 +280,19 @@ at 12, 6
 ```
 ````
 
+### Maps seen from an angle
+
+A map with `view: "iso"` is still a square grid: `x` and `y`, distances, walls, areas and sight
+are exactly what they are on a flat map, so scripts need no changes. Only the drawing differs.
+Cell 0,0 is at the top middle of the screen; `x` runs down and to the right, `y` down and to the
+left. A background picture is stretched over a box `cols + rows` units wide and half that tall,
+where a cell is a diamond 2 units wide and 1 tall.
+
+A token's walking pictures (`motion.sprites`) are used by direction on screen: `down` when it
+moves towards the viewer and right (`x` growing), `left` towards the viewer and left (`y`
+growing), `up` away and left, `right` away and right. Each is drawn twice as wide as a cell, with
+the feet about a sixth of the way up from the bottom of the frame.
+
 ## Scripts by players
 
 Players can write scripts too. They are for a player's own corner of the game: a command that

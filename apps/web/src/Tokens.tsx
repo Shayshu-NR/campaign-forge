@@ -7,6 +7,9 @@ type Point = { px: number; py: number };
 const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** One picture or a strip of frames, drawn to fill a token. A strip plays by stepping along it. */
+/** A standing picture is drawn this many times the cell's width, and raised so that a point a sixth of the way up from its bottom edge rests on the middle of the cell. */
+const STANDING_SCALE = 2, STANDING_LIFT = 0.66;
+
 function SpriteImage({ sprite, flip, size, playing }: { sprite: Sprite; flip: boolean; size: number; playing: boolean }) {
   const run = playing && sprite.frames > 1;
   return (
@@ -28,6 +31,10 @@ export function TokenPiece({ token, at, className, showLight, standing = false, 
   /** On a map seen from an angle the token stands on its cell instead of lying in it. */
   standing?: boolean; onPointerDown: (e: PointerEvent) => void;
 }) {
+  // On an angled map the grid runs diagonally across the screen, so the four walking pictures are
+  // the four diagonals: down is towards the viewer and right, left is towards the viewer and left,
+  // up is away and left, right is away and right.
+  const heading = (dx: number, dy: number): Direction => !standing ? directionOf(dx, dy) : dy >= 0 ? (dx >= 0 ? 'down' : 'left') : (dx < 0 ? 'up' : 'right');
   const [frame, setFrame] = useState({ ...at, lift: 0, opacity: 1, scale: 1 });
   const [moving, setMoving] = useState<Direction | null>(null);
   const [facing, setFacing] = useState<Direction | null>(null);
@@ -40,14 +47,14 @@ export function TokenPiece({ token, at, className, showLight, standing = false, 
     const seconds = first.current || calm() ? 0 : moveSeconds(token.motion, distance);
     const wasFirst = first.current;
     first.current = false;
-    if (distance > 0 && !wasFirst) setFacing(directionOf(at.px - from.px, at.py - from.py));
+    if (distance > 0 && !wasFirst) setFacing(heading(at.px - from.px, at.py - from.py));
     if (!seconds) {
       shown.current = at;
       setFrame({ ...at, lift: 0, opacity: 1, scale: 1 });
       setMoving(null);
       return;
     }
-    setMoving(directionOf(at.px - from.px, at.py - from.py));
+    setMoving(heading(at.px - from.px, at.py - from.py));
     const started = performance.now();
     const style = token.motion.style;
     let raf = requestAnimationFrame(function tick(now) {
@@ -74,11 +81,12 @@ export function TokenPiece({ token, at, className, showLight, standing = false, 
     <g transform={`translate(${frame.px} ${frame.py - frame.lift})`} opacity={frame.opacity} className={`${className} ${moving ? 'moving' : ''} ${picture ? 'sprited' : ''}`} onPointerDown={onPointerDown}>
       {token.light > 0 && showLight && <circle r={token.light + 0.5} className="light-ring" />}
       {standing && <ellipse rx={r * 0.9} ry={r * 0.45} className="token-foot" style={{ color: token.color }} />}
-      <g transform={`translate(0 ${standing ? -r * 0.78 : 0})${frame.scale === 1 ? '' : ` scale(${frame.scale})`}`}>
+      {/* Standing, a disc is lifted onto its cell; a picture is drawn twice the size with its feet on the cell. */}
+      <g transform={`translate(0 ${!standing ? 0 : picture ? -token.size * STANDING_LIFT : -r * 0.78}) scale(${frame.scale * (standing && picture ? STANDING_SCALE : 1)})`}>
         {picture ? (
           <>
             {/* The ring keeps selection and ownership visible under a picture that has no outline of its own. */}
-            <ellipse cy={r * 0.72} rx={r * 0.6} ry={r * 0.2} className="sprite-base" />
+            {!standing && <ellipse cy={r * 0.72} rx={r * 0.6} ry={r * 0.2} className="sprite-base" />}
             <SpriteImage sprite={picture.sprite} flip={picture.flip} size={token.size} playing={!still} />
             {/* A picture can be mostly empty space, so the whole cell is the handle. */}
             <rect x={-r} y={-r} width={token.size} height={token.size} className="sprite-hit" />
