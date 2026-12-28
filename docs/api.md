@@ -91,11 +91,18 @@ Formula fields are worked out by the server after every change and stored in `da
 | `POST /campaigns/:cid/tiles/starter` | Adds a starter set (stone wall, doors, window, water, lava, pit, rubble), skipping names already taken | GM |
 | `POST /campaigns/:cid/maps/:id/drawings` | `{ kind: "freehand" \| "line" \| "rect" \| "circle" \| "text", points: [x, y, ...], color?, text? }`, in cell units | GM, player |
 | `DELETE …/maps/:id/drawings/:did`, `DELETE …/maps/:id/drawings` | Erase one drawing, or all of yours (all of them, for a GM) | GM, player |
-| `GET`, `POST /campaigns/:cid/tokens` | List (`?mapId=`); create (`{ mapId, label, x, y, entityId?, size?, color?, hidden?, imageUrl?, sight?, light?, darkvision? }`) | GM to create |
-| `PATCH`, `DELETE /campaigns/:cid/tokens/:id` | Update or delete. Players may send only `{ x, y }` for tokens of sheets they own. | See left |
+| `GET`, `POST /campaigns/:cid/tokens` | List (`?mapId=`); create (`{ mapId, label, x, y, entityId?, size?, color?, hidden?, imageUrl?, sight?, light?, darkvision?, motion? }`) | GM to create |
+| `PATCH`, `DELETE /campaigns/:cid/tokens/:id` | Update or delete. Players may send only `{ x, y }` and `motion` for tokens of sheets they own. | See left |
 | `POST /campaigns/:cid/assets` | Upload an image or audio file. The body is the file itself, with an `image/*` or `audio/*` `Content-Type`. Images: PNG, JPEG, GIF or WebP, up to 8 MB. Audio: MP3, OGG, WAV, FLAC, M4A or AAC, up to 25 MB. The type is decided from the file's contents. → `{ id, url }` | GM, player (audio: GM) |
 | `GET /campaigns/:cid/assets`, `DELETE …/assets/:id` | List, delete uploads | Member; GM to delete |
 | `GET /assets/:id` | The file. No sign-in: the address is the secret. | Anyone with the address |
+
+A token's `motion` is how it travels when moved: `{ style, speed, sprites }`. `style` is `slide`
+(the default), `hop`, `blink` or `none`; `speed` is in cells per second (default 6). `sprites` may
+hold a picture for `idle`, `down`, `up`, `left` and `right`, each `{ url, frames?, fps? }`: an
+uploaded image, optionally a strip of `frames` equal frames side by side played at `fps`. A
+missing `left` or `right` mirrors the other. The server stores this; the browsers do the moving,
+so a move is still one `token.moved` event.
 
 A map's `tiles` is an object from `"x,y"` to a tile id. A tile that blocks sight behaves like a
 wall for vision; one that blocks movement stops players moving a token onto it (game masters can

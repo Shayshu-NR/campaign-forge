@@ -17,6 +17,9 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   movement or both) and paint maps with them. Mark out areas that react when tokens walk in or
   out, or when someone clicks them: write in the log, change the music, lift the fog, swap tiles
   to open a door, or run a script.
+- **Tokens that walk**: tokens travel smoothly to where they are moved, on every screen. Each
+  token can glide, hop or blink at its own speed, and show its own picture or sprite strip for
+  standing and for walking in each direction.
 - **Abilities and animations**: give a sheet abilities, each a button. Clicking one can roll dice,
   ask you to aim on the map, and play an animation everyone sees, such as a fireball flying from
   your token to where it lands. Scripts can listen for an ability on one character and take it

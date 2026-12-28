@@ -420,3 +420,22 @@ details.clock summary::-webkit-details-marker { display: none; }
 .area-editor label.inline { display: flex; flex-direction: row; align-items: center; gap: 6px; }
 .area-editor label.inline input { width: 5em; }
 .area-editor code { font-size: 0.9em; }
+
+/* Token movement */
+@keyframes sprite-run { to { transform: translateX(var(--shift)); } }
+.sprite { pointer-events: none; overflow: hidden; }
+.sprite image { image-rendering: pixelated; }
+.sprite-base { fill: var(--shadow); opacity: 0.35; }
+.token.sprited.selected .sprite-base { fill: none; opacity: 1; stroke: var(--marker); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.token.sprited { cursor: default; }
+.token.sprited.mine { cursor: grab; }
+.token-ghost { fill: currentColor; fill-opacity: 0.3; stroke: var(--marker); stroke-width: 2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.motion-editor { flex: 1 1 100%; }
+.motion-editor summary { cursor: pointer; }
+.motion-editor > .stack { margin-top: 8px; }
+.poses { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.poses .row { align-items: center; }
+.pose-name { min-width: 8.5em; font-weight: 600; }
+.pose-thumb { width: 32px; height: 32px; border: 1px solid var(--rule); border-radius: 3px; background-repeat: no-repeat; background-position: 0 0; image-rendering: pixelated; background-color: var(--board); }
+@media (prefers-reduced-motion: reduce) { .sprite image { animation: none !important; } }
+.sprite-hit { fill: transparent; stroke: none; }

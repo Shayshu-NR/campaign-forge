@@ -106,10 +106,20 @@ interface Token {
   imageUrl: string | null;
   /** In cells. Sight 0 means as far as light and walls allow. */
   sight: number; light: number; darkvision: number;
+  motion: Motion;
 }
+/** One picture, or a strip of `frames` equal frames side by side, played at `fps`. */
+interface Sprite { url: string; frames: number; fps: number }
+/** How a token moves across the map: the style, the speed in cells per second, and pictures for standing and for walking each way. */
+interface Motion {
+  style: 'slide' | 'hop' | 'blink' | 'none';
+  speed: number;
+  sprites: { idle?: Sprite; down?: Sprite; up?: Sprite; left?: Sprite; right?: Sprite };
+}
+type MotionInput = { style?: Motion['style']; speed?: number; sprites?: { [pose in keyof Motion['sprites']]?: { url: string; frames?: number; fps?: number } | null } };
 interface TokenInput {
   mapId: string; label: string; x?: number; y?: number; size?: number; color?: string; hidden?: boolean; entityId?: string | null;
-  imageUrl?: string | null; sight?: number; light?: number; darkvision?: number;
+  imageUrl?: string | null; sight?: number; light?: number; darkvision?: number; motion?: MotionInput;
 }
 type TokenPatch = Partial<Omit<TokenInput, 'mapId'>>;
 

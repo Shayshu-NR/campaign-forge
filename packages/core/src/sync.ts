@@ -1,3 +1,4 @@
+import type { Motion } from './motion.js';
 import type { Area } from './terrain.js';
 import type { Calendar } from './calendar.js';
 import type { Drawing, Role } from './types.js';
@@ -28,7 +29,7 @@ export interface SyncDoc {
   }[];
   tokens: {
     id: string; mapId: string; entityId: string | null; label: string; x: number; y: number; size: number; color: string; hidden: boolean;
-    imageUrl: string | null; sight: number; light: number; darkvision: number;
+    imageUrl: string | null; sight: number; light: number; darkvision: number; motion?: Motion;
   }[];
   /** Game master scripts only. Players' scripts stay with their authors. */
   scripts: { id: string; name: string; source: string; enabled: boolean }[];

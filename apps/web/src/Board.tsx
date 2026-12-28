@@ -4,6 +4,7 @@ import { api, uploadImage } from './api';
 import { AnimationLayer, setAim, useAim } from './Animations';
 import { useAction } from './App';
 import { AreaEditor } from './Terrain';
+import { MotionEditor, TokenPiece } from './Tokens';
 import type { PanelProps } from './Campaign';
 
 type Tool = 'move' | 'measure' | 'draw' | 'erase' | 'reveal' | 'hide' | 'wall' | 'unwall' | 'tile' | 'area';
@@ -329,11 +330,10 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
             );
           })}
           {tokens.map((t) => {
-            const pos = drag?.id === t.id ? drag : t;
             const r = t.size / 2;
-            const c = type === 'hex' ? cellCenter('hex', pos.x, pos.y) : { px: pos.x + r, py: pos.y + r };
+            const c = type === 'hex' ? cellCenter('hex', t.x, t.y) : { px: t.x + r, py: t.y + r };
             return (
-              <g key={t.id} transform={`translate(${c.px} ${c.py})`}
+              <TokenPiece key={t.id} token={t} at={c} showLight={isGm}
                 className={`token ${t.hidden ? 'hidden' : ''} ${selected === t.id ? 'selected' : ''} ${owns(t) && tool === 'move' ? 'mine' : ''}`}
                 onPointerDown={(e) => {
                   if (tool !== 'move') return;
@@ -343,16 +343,17 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
                     svg.current!.setPointerCapture(e.pointerId);
                     setDrag({ id: t.id, x: t.x, y: t.y, moved: false });
                   }
-                }}>
-                {t.light > 0 && isGm && <circle r={t.light + 0.5} className="light-ring" />}
-                <circle r={r * 0.82} fill={t.color} />
-                {t.imageUrl
-                  ? <image href={t.imageUrl} x={-r * 0.82} y={-r * 0.82} width={r * 1.64} height={r * 1.64} preserveAspectRatio="xMidYMid slice" clipPath={`url(#clip-${t.id})`} />
-                  : <text className="token-initial" dy="0.35em" fontSize={r * 0.8}>{t.label.slice(0, 2)}</text>}
-                <text className="token-name" y={r + 0.32} fontSize="0.3">{t.label}</text>
-              </g>
+                }} />
             );
           })}
+          {/* While a token is dragged it stays put and a marker shows where it will go; it walks there once the move is accepted. */}
+          {drag?.moved && (() => {
+            const t = tokens.find((x) => x.id === drag.id);
+            if (!t) return null;
+            const r = t.size / 2;
+            const c = type === 'hex' ? cellCenter('hex', drag.x, drag.y) : { px: drag.x + r, py: drag.y + r };
+            return <circle cx={c.px} cy={c.py} r={r * 0.82} className="token-ghost" style={{ color: t.color }} />;
+          })()}
           <AnimationLayer campaignId={snap.campaign.id} mapId={map.id} />
           {/* Players get solid fog; the GM sees through it to keep working underneath. */}
           <path d={dim} className={isGm ? 'dim gm' : 'dim'} />
@@ -379,6 +380,9 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
           )}
         </svg>
       </div>
+      {!isGm && !readOnly && canWrite && sel && owns(sel) && (
+        <div className="board-foot"><MotionEditor key={sel.id} token={sel} base={base} /></div>
+      )}
       {isGm && !readOnly && (
         <div className="board-foot">
           {tool === 'area' ? (area
@@ -386,6 +390,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
             : <p className="muted grow">Drag on the map to mark out a new area (hold Shift for a rectangle), or choose one above to change it. An area can react when tokens walk in or out, or when someone clicks it.</p>)
             : sel ? <TokenEditor key={sel.id} token={sel} base={base} entities={snap.entities} showVision={map.vision} onDone={() => setSelected(null)} />
             : <NewToken base={base} mapId={map.id} entities={snap.entities} count={tokens.length} cols={map.cols} />}
+          {tool !== 'area' && sel && <MotionEditor key={`m${sel.id}`} token={sel} base={base} />}
           <details className="map-admin">
             <summary>Map settings</summary>
             <MapForm key={`${map.id}:${map.ambienceTrackId}`} base={base} map={map} tracks={snap.tracks} />

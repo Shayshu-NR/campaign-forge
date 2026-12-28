@@ -21,7 +21,7 @@ const ev = (seq: number, type: string, payload: unknown): GameEvent => ({
 });
 const token = (over: Partial<Token> = {}): Token => ({
   id: 't1', campaignId: 'c', mapId: 'm1', entityId: null, label: 'Goblin', x: 1, y: 1, size: 1, color: '#000', hidden: false,
-  imageUrl: null, sight: 0, light: 0, darkvision: 0, ...over,
+  imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'slide', speed: 6, sprites: {} }, ...over,
 });
 const map = (over: Partial<GridMap> = {}): GridMap => ({
   id: 'm1', campaignId: 'c', parentId: null, name: 'Cave', cols: 10, rows: 10, backgroundUrl: null, ambienceTrackId: null,

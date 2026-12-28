@@ -312,6 +312,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE maps ADD COLUMN tiles TEXT NOT NULL DEFAULT '{}';
   ALTER TABLE maps ADD COLUMN areas TEXT NOT NULL DEFAULT '[]';
   `,
+  // 13: how each token moves across the map
+  `
+  ALTER TABLE tokens ADD COLUMN motion TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

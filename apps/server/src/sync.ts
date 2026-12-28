@@ -172,7 +172,7 @@ export class Sync {
         return creating ? id : undefined;
       }
       case 'tokens': {
-        const p = patch(['label', 'x', 'y', 'size', 'color', 'hidden', 'imageUrl', 'sight', 'light', 'darkvision']);
+        const p = patch(['label', 'x', 'y', 'size', 'color', 'hidden', 'imageUrl', 'sight', 'light', 'darkvision', 'motion']);
         if (creating || fields.includes('entityId')) Object.assign(p, { entityId: ref(next.entityId) });
         if (creating) return (await e.createToken(ctx, { ...p, mapId: ref(next.mapId) })).id;
         if (fields.includes('mapId')) throw new HttpError(400, 'A token cannot move to another map. Delete it and add a new one there.');

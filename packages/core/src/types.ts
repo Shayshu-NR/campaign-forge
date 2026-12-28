@@ -1,5 +1,6 @@
 import type { Animation } from './animation.js';
 import type { Area, Tile } from './terrain.js';
+import type { Motion } from './motion.js';
 import type { NowPlaying, Track } from './audio.js';
 import type { Calendar } from './calendar.js';
 import type { Template } from './template.js';
@@ -119,6 +120,8 @@ export interface Token {
   light: number;
   /** How far the token sees without light, in cells. */
   darkvision: number;
+  /** How it moves across the map, and what it looks like while it does. */
+  motion: Motion;
 }
 
 export interface Combatant {

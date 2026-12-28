@@ -98,6 +98,10 @@ The full signatures are in [`sdk/campaign-forge.d.ts`](../sdk/campaign-forge.d.t
 | `state` | `get(key)`, `set(key, value)`: JSON values kept per script |
 | `log(...values)` | Writes to the script's output |
 
+A token's `motion` sets how it travels when moved, for example
+`tokens.update(id, { motion: { style: 'hop', speed: 4 } })`; see the API reference for its shape.
+Moving a token from a script animates the same way as dragging it.
+
 `entities.update` merges `data` and `gmData` key by key. Set a key to `null` to remove it. A
 sheet's notes are its `body`, in Markdown, where `[[Sheet name]]` links to another sheet.
 Cells are `[x, y]` pairs or `"x,y"` strings, counted from the top-left cell `0,0`. On hex maps

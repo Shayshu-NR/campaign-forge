@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type Calendar, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
@@ -185,7 +185,15 @@ const tokenFromRow = (r: any): Token => ({
   id: r.id, campaignId: r.campaign_id, mapId: r.map_id, entityId: r.entity_id, label: r.label,
   x: r.x, y: r.y, size: r.size, color: r.color, hidden: !!r.hidden,
   imageUrl: r.image_url, sight: r.sight, light: r.light, darkvision: r.darkvision,
+  motion: r.motion ? JSON.parse(r.motion) : DEFAULT_MOTION,
 });
+function motion(input: unknown) {
+  try {
+    return parseMotion(input);
+  } catch (err) {
+    throw new HttpError(400, (err as Error).message);
+  }
+}
 const eventFromRow = (r: any): StoredEvent => ({
   seq: r.seq, campaignId: r.campaign_id, type: r.type, payload: JSON.parse(r.payload),
   publicPayload: r.public_payload === null ? undefined : JSON.parse(r.public_payload),
@@ -1229,7 +1237,7 @@ export class Engine {
     return this.upsert('tokens', {
       id: t.id, campaign_id: t.campaignId, map_id: t.mapId, entity_id: t.entityId, label: t.label,
       x: t.x, y: t.y, size: t.size, color: t.color, hidden: t.hidden ? 1 : 0,
-      image_url: t.imageUrl, sight: t.sight, light: t.light, darkvision: t.darkvision,
+      image_url: t.imageUrl, sight: t.sight, light: t.light, darkvision: t.darkvision, motion: JSON.stringify(t.motion),
     });
   }
 
@@ -1249,6 +1257,7 @@ export class Engine {
       imageUrl: input.imageUrl ? str(input.imageUrl, 'imageUrl', 2000) : null,
       sight: int(input.sight ?? 0, 'sight', 0, 200), light: int(input.light ?? 0, 'light', 0, 200),
       darkvision: int(input.darkvision ?? 0, 'darkvision', 0, 200),
+      motion: motion(input.motion),
     };
     if (token.entityId) await this.entityRaw(ctx, token.entityId);
     await this.saveToken(token);
@@ -1263,11 +1272,13 @@ export class Engine {
     const { token: before, map, visible } = await this.tokenRaw(ctx, id);
     const isGm = ctx.role === 'gm';
     const moveOnly = Object.keys(patch).every((k) => k === 'x' || k === 'y');
+    // A player may also choose how their own character moves.
+    const ownersOnly = Object.keys(patch).every((k) => k === 'x' || k === 'y' || k === 'motion');
     if (!isGm) {
       const owner = before.entityId
         ? (await this.db.get('SELECT owner_id FROM entities WHERE id = ?', [before.entityId]) as { owner_id: string | null } | undefined)?.owner_id
         : null;
-      if (!moveOnly || !owner || owner !== ctx.userId) throw new HttpError(403, 'You can only move tokens for sheets you own');
+      if (!ownersOnly || !owner || owner !== ctx.userId) throw new HttpError(403, 'You can only move tokens for sheets you own');
     }
     const next: Token = {
       ...before,
@@ -1282,6 +1293,7 @@ export class Engine {
       sight: patch.sight === undefined ? before.sight : int(patch.sight, 'sight', 0, 200),
       light: patch.light === undefined ? before.light : int(patch.light, 'light', 0, 200),
       darkvision: patch.darkvision === undefined ? before.darkvision : int(patch.darkvision, 'darkvision', 0, 200),
+      motion: patch.motion === undefined ? before.motion : motion(patch.motion),
     };
     if (!isGm && blockedCells(map, await this.listTiles(ctx.campaignId), 'blocksMove').includes(cellKey(next.x, next.y))) throw new HttpError(400, 'A wall is in the way');
     if (next.entityId && next.entityId !== before.entityId) await this.entityRaw(ctx, next.entityId);

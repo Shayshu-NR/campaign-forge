@@ -5,7 +5,7 @@ import type { Token } from './types.js';
 const map = (walls: string[] = [], gridType: 'square' | 'hex' = 'square') => ({ gridType, cols: 12, rows: 12, walls, dark: false });
 const tok = (x: number, y: number, over: Partial<Token> = {}): Token => ({
   id: `${x},${y}`, campaignId: 'c', mapId: 'm', entityId: null, label: 't', x, y, size: 1, color: '#000', hidden: false,
-  imageUrl: null, sight: 0, light: 0, darkvision: 0, ...over,
+  imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'slide', speed: 6, sprites: {} }, ...over,
 });
 
 describe('hex geometry', () => {
