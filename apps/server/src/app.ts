@@ -4,6 +4,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { User } from '@campaign-forge/core';
 import { Assets, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES } from './assets.js';
+import { TUTORIAL_SOUNDS, tutorialCampaign } from './tutorial.js';
 import { Auth } from './auth.js';
 import { Compendium, MAX_PACK_BYTES, requireAdmin } from './compendium.js';
 import { openDb, type Db } from './db.js';
@@ -125,6 +126,20 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.get('/api/campaigns', async (req) => engine.listCampaigns(await user(req)));
   app.post('/api/campaigns', async (req) => engine.createCampaign(await user(req), body(req)));
   app.post('/api/campaigns/join', async (req) => engine.joinCampaign(await user(req), body(req).code));
+  // A ready-made campaign that shows the system off. Its sounds are generated here, because
+  // audio does not travel in an export file.
+  app.post('/api/campaigns/tutorial', async (req) => {
+    const u = await user(req);
+    const file = tutorialCampaign();
+    const campaign = await engine.importCampaign(u, file, (c, s) => scripts.create(c, s), new Map(), async (ctx) => {
+      for (const t of file.tracks) t.assetId = (await assets.upload(ctx, TUTORIAL_SOUNDS[t.name as string]!())).id;
+    });
+    // The hero belongs to whoever started the tutorial, so the areas that react to the party react to them.
+    const ctx = await engine.ctxForUser(campaign.id, u);
+    const hero = (await engine.listEntities(ctx)).find((e) => e.name === 'Pip');
+    if (hero) await engine.updateEntity(ctx, hero.id, { ownerId: u.id });
+    return campaign;
+  });
   app.post('/api/campaigns/import', async (req) => engine.importCampaign(await user(req), body(req), (c, s) => scripts.create(c, s)));
   app.get('/api/campaigns/:cid', inCampaign((ctx, _req, u) => engine.snapshot(ctx, u)));
   app.patch('/api/campaigns/:cid', inCampaign((ctx, req) => engine.updateCampaign(ctx, body(req))));

@@ -1,0 +1,572 @@
+/**
+ * The tutorial campaign: a small hall where every station shows one part of the system, with
+ * guide pages that explain the rest. It is built as an ordinary export file, so it also tests
+ * that everything the tutorial shows survives an export and import.
+ */
+
+// ---- sound -------------------------------------------------------------------------------
+// The tutorial has to make noise without shipping audio files, so its few sounds are computed.
+
+const RATE = 16000;
+
+function wav(seconds: number, sample: (t: number) => number): Buffer {
+  const n = Math.round(seconds * RATE);
+  const out = Buffer.alloc(44 + n * 2);
+  out.write('RIFF', 0, 'latin1');
+  out.writeUInt32LE(36 + n * 2, 4);
+  out.write('WAVEfmt ', 8, 'latin1');
+  out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20); // PCM
+  out.writeUInt16LE(1, 22); // one channel
+  out.writeUInt32LE(RATE, 24);
+  out.writeUInt32LE(RATE * 2, 28);
+  out.writeUInt16LE(2, 32);
+  out.writeUInt16LE(16, 34);
+  out.write('data', 36, 'latin1');
+  out.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) out.writeInt16LE(Math.round(Math.max(-1, Math.min(1, sample(i / RATE))) * 32767), 44 + i * 2);
+  return out;
+}
+
+const sine = (hz: number, t: number) => Math.sin(2 * Math.PI * hz * t);
+/** A chord that swells and fades slowly. Every pitch fits the length a whole number of times, so it loops without a click. */
+const drone = (seconds: number, pitches: number[]) => wav(seconds, (t) =>
+  pitches.reduce((sum, hz, i) => sum + sine(hz, t) * (0.6 + 0.4 * sine((i + 1) / seconds, t)), 0) / pitches.length * 0.5);
+
+export const TUTORIAL_SOUNDS: Record<string, () => Buffer> = {
+  'Hall ambience': () => drone(8, [110, 165, 220.5]),
+  'Shrine song': () => drone(8, [196, 247, 294, 392]),
+  Chime: () => wav(1.4, (t) => (sine(880, t) + 0.5 * sine(1320, t) + 0.25 * sine(1760, t)) / 1.75 * Math.exp(-3.2 * t) * 0.7),
+  Alarm: () => wav(1.2, (t) => sine(t % 0.4 < 0.2 ? 620 : 470, t) * Math.min(1, (1.2 - t) * 6) * 0.45),
+};
+
+// ---- the hall ----------------------------------------------------------------------------
+
+const COLS = 28;
+const ROWS = 14;
+const key = (x: number, y: number) => `${x},${y}`;
+const block = (x0: number, y0: number, x1: number, y1: number) => {
+  const cells: string[] = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) cells.push(key(x, y));
+  return cells;
+};
+
+const DOOR = { x: 19, y: 6 };
+const VAULT = block(20, 1, 26, 12);
+
+function hall() {
+  const tiles: Record<string, string> = {};
+  for (let x = 0; x < COLS; x++) { tiles[key(x, 0)] = 'wall'; tiles[key(x, ROWS - 1)] = 'wall'; }
+  for (let y = 0; y < ROWS; y++) { tiles[key(0, y)] = 'wall'; tiles[key(COLS - 1, y)] = 'wall'; tiles[key(DOOR.x, y)] = 'wall'; }
+  tiles[key(DOOR.x, DOOR.y)] = 'door';
+  for (const c of block(22, 9, 24, 10)) tiles[c] = 'water';
+  // Everything is lit except the vault, which waits behind its door under fog.
+  const revealed = block(0, 0, COLS - 1, ROWS - 1).filter((c) => !VAULT.includes(c));
+  const say = (on: 'enter' | 'click', value: string, once = false) => ({ on, do: 'message', value, once });
+  const label = (x: number, y: number, text: string) => ({ kind: 'text', points: [x, y], color: '#ffd166', text });
+  return {
+    id: 'hall', name: 'The training hall', cols: COLS, rows: ROWS, gridType: 'square', cellUnits: 5, unitName: 'ft',
+    backgroundUrl: null, fogEnabled: true, vision: false, dark: false, ambienceTrackId: 'track-hall',
+    revealed, walls: [], tiles,
+    drawings: [
+      label(1.2, 1.7, 'Drag Pip onto each numbered square, in order'),
+      { kind: 'line', points: [5.2, 3.5, 7.8, 3.5], color: '#ffd166' },
+    ],
+    areas: [
+      {
+        id: 'area-start', name: '1. Start here', color: '#ffd166', cells: block(2, 2, 4, 4), shown: true, clickable: false, reach: 0, trips: 'anyone',
+        actions: [say('enter', 'Step 1. {token} walked here rather than jumping: every token travels smoothly, on every screen. This square is an area, and areas can react to tokens. Open Sheets and read "Start here" for the full tour, then walk to square 2.')],
+      },
+      {
+        id: 'area-shrine', name: '2. The shrine', color: '#7dffb0', cells: block(8, 2, 10, 4), shown: true, clickable: false, reach: 0, trips: 'anyone',
+        actions: [
+          { on: 'enter', do: 'music', value: 'Shrine song', once: false },
+          { on: 'enter', do: 'animation', value: 'Healing light', once: false },
+          say('enter', 'Step 2. The music changed and light rose around {token}. This area does both with no code: select the Areas tool and choose this area to see its list of actions. Turn sound on with the speaker control in the top bar if you hear nothing. Walk out and the hall\'s own ambience returns.'),
+          { on: 'leave', do: 'ambience', value: '', once: false },
+        ],
+      },
+      {
+        id: 'area-range', name: '3. The range', color: '#ff7a1a', cells: block(2, 9, 4, 11), shown: true, clickable: false, reach: 0, trips: 'anyone',
+        actions: [say('enter', 'Step 3. Open Sheets, choose Pip and press "Fire bolt", then click the training dummy. The ability plays an animation from Pip to the place you pick, and a script listening for it rolls the damage and takes it off the dummy\'s hit points.')],
+      },
+      {
+        id: 'area-plate', name: '4. The alarm plate', color: '#e5484d', cells: block(13, 8, 15, 10), shown: true, clickable: false, reach: 0, trips: 'anyone',
+        actions: [],
+      },
+      {
+        id: 'area-door', name: '5. The locked door', color: '#c9a36a', cells: [key(DOOR.x, DOOR.y)], shown: true, clickable: true, reach: 2, trips: 'anyone',
+        actions: [
+          { on: 'click', do: 'tile', value: 'Open door', once: true },
+          { on: 'click', do: 'sound', value: 'Chime', once: true },
+          say('click', 'Step 5. The door opens. It was a tile that blocks movement, and clicking this area swapped it for one that does not. A closed door stops players\' tokens; as game master you can put a token anywhere. Players must also have a token within 2 cells to click it. Walk through into the dark.', true),
+        ],
+      },
+      {
+        id: 'area-vault', name: '6. The vault', color: '#9b8cff', cells: VAULT, shown: false, clickable: false, reach: 0, trips: 'anyone',
+        actions: [
+          { on: 'enter', do: 'reveal', value: '', once: true },
+          say('enter', 'Step 6. The fog lifts. This map uses fog of war: players see only what has been revealed, by you with the Reveal tool or by an area like this one. That is the tour of the map. The guide pages in Sheets cover everything else, and "!reset" puts the hall back as it was.', true),
+        ],
+      },
+    ],
+  };
+}
+
+// ---- sheets ------------------------------------------------------------------------------
+
+// "Start here" is a note, which the list of sheets shows above the guide's other pages.
+const page = (name: string, body: string) => ({ id: `guide-${name}`, kind: name === 'Start here' ? 'note' : 'guide', name, visibility: 'party', data: {}, gmData: {}, body: body.trim() });
+
+const GUIDE = [
+  page('Start here', `
+# Welcome to Campaign Forge
+
+This campaign is a tutorial. Everything in it is ordinary campaign content, so you can open it, change it and break it to see how it was made. To get a fresh copy, start the tutorial again from your list of campaigns.
+
+## The ten-minute tour
+
+1. Open **Table**. You are looking at [[The training hall]] map.
+2. Drag the token called **Pip** onto the square marked "1. Start here", then follow the numbers. Each square explains itself in the log on the right.
+3. Come back here and read the pages below for the parts the hall does not show.
+
+## The guide
+
+| Page | What it covers |
+|---|---|
+| [[The table]] | Moving tokens, measuring, drawing, dice, the log |
+| [[Building maps]] | Grids, backgrounds, tiles, walls, fog, sight, areas |
+| [[Tokens and movement]] | Tokens, how they move, walking pictures |
+| [[Sheets and templates]] | Characters, monsters, typed fields, formulas, notes |
+| [[Abilities and animations]] | Buttons on a sheet that roll, animate and run scripts |
+| [[Sound]] | Music, ambience and sound effects |
+| [[Scripts]] | Automating the game in TypeScript |
+| [[Combat]] | Initiative, turns and the fight simulator |
+| [[The compendium]] | Ready-made monsters, spells, items and rules |
+| [[Sessions and time]] | Scheduling, recaps, the calendar, replay |
+| [[People and settings]] | Inviting players, roles, themes, API keys, files |
+
+## Who is who
+
+- [[Pip]] is the hero, and yours: you are the owner of the sheet.
+- [[Training dummy]] takes the hits at the range.
+- [[Sentry]] guards the alarm plate.
+
+Every page of the guide is a sheet with only notes on it. Names in double square brackets, like \`[[Pip]]\`, become links between sheets.
+`),
+  page('The training hall', `
+# The training hall
+
+One map, six stations. Each is an **area**: a set of cells that reacts when a token walks in or out, or when someone clicks it.
+
+| Station | What it shows | How it is done |
+|---|---|---|
+| 1. Start here | Smooth movement, areas that write in the log | An area with a "Write in the log" action |
+| 2. The shrine | Music that follows the party, animations | Area actions: play music, play an animation, and on leaving, go back to the map's ambience |
+| 3. The range | Abilities, animations, dice, changing a sheet | Pip's "Fire bolt" ability and the script "Tutorial: fire bolt" |
+| 4. The alarm plate | Scripts reacting to the map, combat | The script "Tutorial: alarm plate" |
+| 5. The locked door | Tiles that block the way, clickable areas, sound effects | Area actions: change this area's tiles, play a sound effect |
+| 6. The vault | Fog of war | An area action that lifts the fog, once |
+
+These areas react to any token, so the tour works when you are alone. In a real game you would usually leave an area reacting to the party only: tokens whose sheet is owned by a player. Then monsters can cross it without setting it off.
+
+Type \`!reset\` in the log to shut the door, bring back the fog and send everyone to their places.
+`),
+  page('The table', `
+# The table
+
+The Table page is where the game is played. The map is in the middle; the party, initiative and the log are on the right.
+
+## The map bar
+
+- **Move**: drag a token. While you drag, a dashed marker shows where it will go; the token walks there when you let go. Players can move tokens of sheets they own.
+- **Measure**: drag to measure a distance in the map's units.
+- **Draw** and **Erase**: sketch lines, boxes, circles and text on the map. Everyone sees drawings.
+- **Undo** and **Redo** (game masters): step back through changes to maps, tokens, sheets and combat.
+- The **−** and **+** buttons zoom.
+
+Game masters also get Reveal, Fog, Wall, Tiles and Areas, covered in [[Building maps]], and the **Map settings** and **Add a map** buttons.
+
+## The log and dice
+
+Everything said and rolled appears in the log for everyone.
+
+- Type a message and press Send.
+- \`/r 2d6+3\` rolls dice. The buttons d4 to d100 roll one die.
+- \`!name\` runs a command that a script provides. Try \`!tour\` here.
+
+## The party
+
+The Party panel lists each player and their character, and who is connected. Select a character to read their sheet beside the map without leaving the table.
+`),
+  page('Building maps', `
+# Building maps
+
+A campaign can hold many maps. Game masters choose which one to look at with the list in the map bar, and put one in front of the players with **Show this map to players**.
+
+## Map settings
+
+**Map settings** opens a window for the current map: its name, grid size, squares or hexes, what one cell measures, a background image (an address or an upload), its ambience, and what players can see. **Add a map** makes a new one.
+
+## Tiles
+
+Tiles are what maps are built from. Each tile has a colour or a picture, and can block sight, movement, or both. Make your tile set in **Settings, Map tiles**, or add the starter set there. Then choose the **Tiles** tool and drag to paint; hold Shift to fill a rectangle.
+
+The hall's walls, its door and the pool in the vault are tiles. The **Wall** tool is a quicker way to draw plain walls.
+
+## Fog and sight
+
+Three switches in Map settings decide what players see:
+
+- **Fog of war**: players see only cells you reveal, with the Reveal and Fog tools.
+- **Line of sight**: players see only what their tokens can see. Walls and sight-blocking tiles get in the way.
+- **Dark**: tokens also need light or darkvision. Set these on a token.
+
+## Areas
+
+Choose the **Areas** tool and drag to mark out cells, then give the area a name and a list of actions under the map. Each action happens when a token walks in, walks out, or when someone clicks the area. Without code an area can write in the log, tell the game master, play music or a sound, play an animation, lift fog, change its tiles, or run a script command. See [[The training hall]] for six examples, and [[Scripts]] for areas that need more than that.
+`),
+  page('Tokens and movement', `
+# Tokens and movement
+
+A token is a piece on a map. Add one with the form under the map, optionally linked to a sheet. Select a token to change its name, size, colour, picture, sight and light.
+
+## How a token moves
+
+Tokens travel to where they are moved, for everyone, whether they were dragged or moved by a script. Select a token and open **How … moves** to choose:
+
+- **Movement**: glide, hop, blink (fade out and reappear) or instant.
+- **Speed**, in cells a second.
+- **Pictures** for standing still and for walking down, up, left and right. A picture can be a strip of equal frames side by side: say how many, and it plays as a walk cycle. If you give only left or only right, the other is mirrored.
+
+In the hall, Pip glides, the sentry hops and the wisp in the vault blinks. Drag each to compare. Game masters can set this for any token; players for tokens of their own sheets.
+`),
+  page('Sheets and templates', `
+# Sheets and templates
+
+A sheet is anything worth writing down: a character, a monster, an item, a place, a page of notes. Sheets live on the **Sheets** page, grouped by kind.
+
+## Who can see a sheet
+
+Each sheet is for game masters only or for the whole party, and can have an owner. The owner can edit it and move its tokens. Game masters also get private fields and notes on every sheet that players never see.
+
+## Templates
+
+Campaign Forge does not assume a rule system. A **template** says what fields a kind of sheet has. Open **Sheet templates** on the Sheets page to edit them. A field can be a number, text, long text, a yes or no, a choice, a **formula** worked out from other fields, or a **dice** button.
+
+This campaign's "character" template is small on purpose. Open [[Pip]]: "Attack bonus" is a formula (\`@level + 2\`) and "Sword" is a dice button that rolls \`1d20 + @attack\`. Change Pip's level and watch the bonus follow.
+
+## Notes
+
+Every sheet has notes written in Markdown: headings with \`#\`, **bold**, lists, links, and tables. Put a sheet's name in double square brackets to link to it. A sheet lists the other sheets that link to it.
+`),
+  page('Abilities and animations', `
+# Abilities and animations
+
+## Abilities
+
+An ability is a button on a sheet. Add them in the **Abilities** section of any sheet. Each has a name, a description, and optionally:
+
+- a **target**: none, or a place on the map that the person picks after pressing the button;
+- an **animation** to play from the sheet's token to that place;
+- **dice** to roll.
+
+Using an ability also tells every script that is listening, which is how one button can do anything. [[Pip]]'s "Fire bolt" plays the Fireball animation and rolls 2d6; the script "Tutorial: fire bolt" hears it and applies the damage. "Second wind" has no target: it rolls and the same script heals Pip.
+
+## Animations
+
+Animations are made in **Settings, Animations** from simple steps: a projectile, a beam, a burst, a ring or a glow, each with a colour, size and length. There are presets to start from, and an animation can play a sound effect. Abilities, areas and scripts can all play them.
+`),
+  page('Sound', `
+# Sound
+
+Sound plays for everyone at the table. Each person turns it on and sets their own volume with the speaker control in the top bar; browsers do not let a page make noise until you have clicked something.
+
+## Music and ambience
+
+Upload tracks in **Settings, Music and ambience**. Each track has a volume, a loop with adjustable start and end points, and a fade in and fade out. One piece of music plays at a time and changes cross-fade.
+
+A map can have an **ambience**, set in Map settings, that starts when the map is put on the table. The hall hums; the shrine changes the music while the party stands in it.
+
+## Sound effects
+
+Sound effects are uploaded separately in Settings. They play once, over the music, and several can overlap. Play them from the speaker control, from an area, or from a script with \`audio.effect('Chime')\`.
+
+The four sounds in this campaign were generated for the tutorial. Replace them with your own.
+`),
+  page('Scripts', `
+# Scripts
+
+Scripts automate the game. They are written in TypeScript on the **Scripts** page, and run on the server in a sandbox with time and memory limits.
+
+## What a script can do
+
+A script listens for things and acts through the same operations people use:
+
+- \`on('token.moved', …)\` and other events: everything that happens in a campaign is an event.
+- \`command('rest', …)\` adds a command people type in the log as \`!rest\`.
+- \`ability('Fire bolt', …)\` runs when a sheet uses that ability.
+- \`area('Boss room', { enter, leave, click })\` runs for an area on the map.
+
+Inside, it can roll dice, write in the log, read and change sheets, move tokens, edit maps, tiles and fog, run combat, play audio and animations, move the clock, and keep values between runs with \`state\`.
+
+## In this campaign
+
+Open the Scripts page and read the three tutorial scripts; each is short and commented. Change one and save: it takes effect at once, and its output and errors show beside it.
+
+## Good to know
+
+- Players can write scripts too. Theirs run with a player's permissions and need a game master's approval.
+- The file \`sdk/campaign-forge.d.ts\` in the project describes every function, for autocompletion in your own editor. \`docs/scripting.md\` is the full reference and \`examples/scripts\` has more to copy.
+- **Webhooks** in Settings send events to another service, and the HTTP API can do everything the app can. See [[People and settings]].
+`),
+  page('Combat', `
+# Combat
+
+Press **Set up combat** in the Initiative panel on the Table page, add who is fighting and their initiative, and start. The panel then shows whose turn it is; **Next turn** moves on and counts rounds. Combatants can be hidden from players until they act.
+
+Scripts can run combat as well: stepping on the alarm plate in the hall starts a fight between [[Pip]] and the [[Sentry]], and scripts hear about every turn as it starts.
+
+**Simulate this fight** runs the fight many times in a copy of the campaign, scripts included, and reports how often each side wins. Nothing at the table changes.
+`),
+  page('The compendium', `
+# The compendium
+
+The **Compendium** page is a library of ready-made monsters, spells, items and rules. Search it, read an entry, and press **Add to this campaign** to copy it into your sheets, where you can change it freely.
+
+The server comes with the D&D 5e System Reference Document. Someone who runs the server can add or remove packs on the account page, and a pack is a plain JSON file, so you can write one for any system. Packs can bring sheet templates with them.
+
+Scripts can search the compendium and add entries too, for example to spawn a monster by name.
+`),
+  page('Sessions and time', `
+# Sessions and time
+
+## Sessions
+
+The **Sessions** page is for planning. Give a session a date, and players say whether they are coming. Game masters keep private preparation notes; the recap is for everyone. Start a session when you sit down and end it when you stop: what happened in between is kept with it.
+
+## Replay
+
+**Replay** steps through the campaign's history event by event and shows the table as it was at any point.
+
+## The calendar
+
+The campaign has its own clock, shown in the top bar. Game masters move it forward from there. Set up your world's months and weekdays in **Settings, Calendar**. Scripts hear when time passes, so a long rest can heal the party and torches can burn down.
+`),
+  page('People and settings', `
+# People and settings
+
+## People and roles
+
+Invite people with the invite code in **Settings, People**. Each member is a game master, a player or a spectator:
+
+- **Game masters** see and change everything.
+- **Players** see what the party can see, edit their own sheets and move their own tokens.
+- **Spectators** watch.
+
+To try this, give the code to a friend, or sign in as a second account in a private browser window. Then make them the owner of a sheet.
+
+## Settings
+
+The list down the side of the Settings page jumps to each section: the campaign's details, music, sound effects, animations, map tiles, people, calendar, webhooks, API keys, and deleting the campaign.
+
+## Themes
+
+Your account page has light, dark and medieval themes, and you can upload your own.
+
+## Files, keys and the command line
+
+- **Export to file** in Settings saves the whole campaign as JSON. **Import from file** on your list of campaigns makes a new campaign from one.
+- An **API key** lets a program act as you. The HTTP API is described in \`docs/api.md\`.
+- The command line tool pulls a campaign into a folder of files and pushes your edits back, so a campaign can be kept in Git. See \`docs/cli.md\`.
+`),
+];
+
+const CHARACTER_FIELDS = [
+  { key: 'level', label: 'Level', type: 'number', group: 'Basics', default: 1 },
+  { key: 'role', label: 'Calling', type: 'select', group: 'Basics', options: ['Fighter', 'Mage', 'Rogue', 'Healer'] },
+  { key: 'hp', label: 'Hit points', type: 'number', group: 'Combat', default: 10 },
+  { key: 'hp_max', label: 'Hit point maximum', type: 'number', group: 'Combat', default: 10 },
+  { key: 'attack', label: 'Attack bonus', type: 'formula', group: 'Combat', formula: '@level + 2' },
+  { key: 'sword', label: 'Sword', type: 'dice', group: 'Combat', formula: '1d20 + @attack' },
+  { key: 'gear', label: 'Gear', type: 'longtext', group: 'Notes' },
+];
+
+const SHEETS = [
+  {
+    id: 'pip', kind: 'character', name: 'Pip', visibility: 'party', gmData: { secret: 'Afraid of geese.' },
+    data: {
+      level: 3, role: 'Mage', hp: 18, hp_max: 24, gear: '- A battered staff\n- **Three** fire bolt scrolls\n- A map of the hall',
+      abilities: [
+        { name: 'Fire bolt', description: 'Pick a place on the map. Deals 2d6 to whatever stands there.', target: 'cell', animation: 'Fireball', roll: '2d6' },
+        { name: 'Second wind', description: 'Catch your breath and heal.', target: 'none', animation: '', roll: '1d8 + 2' },
+      ],
+    },
+    body: 'Pip is the tutorial\'s hero, here to be dragged around [[The training hall]].\n\nThe buttons under **Abilities** are explained in [[Abilities and animations]]. The fields above come from the "character" template: see [[Sheets and templates]].',
+  },
+  {
+    id: 'dummy', kind: 'monster', name: 'Training dummy', visibility: 'party', gmData: {}, data: { hp: 30, hp_max: 30 },
+    body: 'Straw, sackcloth and patience. The script "Tutorial: fire bolt" takes damage off its hit points, and stands it back up when they run out.',
+  },
+  {
+    id: 'sentry', kind: 'monster', name: 'Sentry', visibility: 'gm', gmData: { tactics: 'Hops toward whoever trips the alarm.' }, data: { hp: 12, hp_max: 12 },
+    body: 'Only game masters can see this sheet. It guards the alarm plate in [[The training hall]].',
+  },
+];
+
+// ---- scripts -----------------------------------------------------------------------------
+
+const SCRIPTS = [
+  {
+    name: 'Tutorial: fire bolt',
+    source: `// Runs when a sheet uses an ability. The sheet's own settings already play the animation and
+// roll the dice; this adds what the dice mean.
+
+ability('Fire bolt', (event) => {
+  const { target, mapId, roll: rolled, entity } = event.payload;
+  if (!target || !mapId || !rolled) return;
+  // Whoever stands on the chosen cell is hit.
+  const hit = tokens.at(mapId, target.x, target.y).find((t) => t.entityId && t.entityId !== entity.id);
+  if (!hit) return chat.send(\`\${entity.name}'s fire bolt scorches the floor. Aim at the training dummy.\`);
+  const sheet = entities.get(hit.entityId!);
+  const left = Math.max(0, Number(sheet.data.hp ?? 0) - rolled.total);
+  if (left > 0) {
+    entities.update(sheet.id, { data: { hp: left } });
+    chat.send(\`\${sheet.name} takes \${rolled.total} fire damage and has \${left} hit points left. Open its sheet to see the change.\`);
+  } else {
+    // Sheets can hold a maximum, so the dummy can be stood back up.
+    entities.update(sheet.id, { data: { hp: Number(sheet.data.hp_max ?? 30) } });
+    chat.send(\`\${sheet.name} bursts into flames, and is quietly replaced with a new one.\`);
+  }
+});
+
+ability('Second wind', (event) => {
+  const { entity, roll: rolled, tokenId } = event.payload;
+  if (!rolled) return;
+  const sheet = entities.get(entity.id);
+  const hp = Math.min(Number(sheet.data.hp_max ?? 0), Number(sheet.data.hp ?? 0) + rolled.total);
+  entities.update(sheet.id, { data: { hp } });
+  if (tokenId) animations.play('Healing light', { from: tokenId });
+  chat.send(\`\${entity.name} catches their breath: \${hp} hit points.\`);
+});
+`,
+  },
+  {
+    name: 'Tutorial: alarm plate',
+    source: `// Runs for an area on the map, by name. The area itself has no actions: everything it does is here.
+
+area('4. The alarm plate', {
+  enter: (event) => {
+    const { token, mapId } = event.payload;
+    // Only a token with an owned sheet sets it off, so the sentry can stand on its own plate.
+    if (!token?.entityId || !entities.get(token.entityId).ownerId) return;
+    audio.effect('Alarm');
+    animations.play('Shockwave', { from: token.id });
+
+    // The sentry comes running: tokens moved by a script travel like any other.
+    const sentry = tokens.list(mapId).find((t) => t.label === 'Sentry');
+    if (sentry) tokens.move(sentry.id, token.x + 2, token.y);
+
+    // Start a fight, unless one is already running.
+    if (!combat.get().active) {
+      combat.start([
+        { name: token.label, tokenId: token.id, entityId: token.entityId, initiative: roll('1d20', { label: \`\${token.label}: initiative\` }).total },
+        ...(sentry ? [{ name: 'Sentry', tokenId: sentry.id, entityId: sentry.entityId, initiative: roll('1d20', { label: 'Sentry: initiative' }).total }] : []),
+      ]);
+    }
+    chat.send('Step 4. An alarm! The sentry hops over and initiative is rolled: see the Initiative panel. All of that was a script reacting to this area. Press "End combat" when you are done, then click the door, which is square 5.');
+  },
+});
+`,
+  },
+  {
+    name: 'Tutorial: commands',
+    source: `// Commands are typed in the log with an exclamation mark: !tour, !reset.
+
+command('tour', () => {
+  chat.send('The tour: 1. Start here. 2. The shrine. 3. The range. 4. The alarm plate. 5. The locked door. 6. The vault. Drag Pip onto each in turn, and read "Start here" in Sheets.');
+});
+
+// Where everyone stands at the start. state remembers values between runs; here it is not needed.
+const places: Record<string, [number, number]> = { Pip: [2, 6], 'Training dummy': [10, 10], Sentry: [17, 11], Wisp: [23, 4] };
+
+command('reset', (_args, ctx) => {
+  if (ctx.role !== 'gm') return chat.send('Only a game master can reset the hall.');
+  const map = maps.active();
+  if (!map) return;
+  if (combat.get().active) combat.end();
+  audio.ambience();
+  for (const token of tokens.list(map.id)) {
+    const place = places[token.label];
+    if (place) tokens.move(token.id, place[0], place[1]);
+  }
+  // Shut the door, cover the vault, and let the once-only actions happen again.
+  const door = maps.area(map.id, '5. The locked door');
+  const vault = maps.area(map.id, '6. The vault');
+  if (door) { maps.setTiles(map.id, door.cells, 'Wooden door'); maps.resetArea(map.id, door.name); }
+  if (vault) { maps.hide(map.id, vault.cells); maps.resetArea(map.id, vault.name); }
+  const dummy = entities.find('Training dummy');
+  if (dummy) entities.update(dummy.id, { data: { hp: Number(dummy.data.hp_max ?? 30) } });
+  chat.send('The hall is as it was. Drag Pip onto square 1 to begin.');
+});
+`,
+  },
+];
+
+/** The tutorial as an export file. Track files are made by the caller: see TUTORIAL_SOUNDS. */
+export function tutorialCampaign() {
+  const preset = (name: string, steps: unknown[]) => ({ name, steps, sound: '' });
+  return {
+    format: 'campaign-forge/v1',
+    campaign: {
+      name: 'Tutorial: the training hall', system: 'Any',
+      description: 'A guided tour of Campaign Forge. Open the Table and drag Pip onto square 1, or read "Start here" in Sheets.',
+      activeMapId: 'hall',
+    },
+    sessions: [{
+      title: 'Session zero: learn the table', scheduledAt: null, status: 'planned',
+      recap: 'Recaps are for everyone. Write what happened after you play; Markdown works here too.',
+      gmNotes: '## A checklist for the tour\n\n1. Walk Pip through the six squares on the map.\n2. Use both abilities on Pip\'s sheet.\n3. Read one of the tutorial scripts and change a line.\n4. Add a monster from the Compendium and put its token on the map.\n5. Open Map settings and turn on line of sight.\n6. Invite a second account and make it the owner of a sheet.\n\nThese notes are only for game masters.',
+    }],
+    templates: [
+      { kind: 'character', name: 'Character', fields: CHARACTER_FIELDS },
+      { kind: 'monster', name: 'Monster', fields: [{ key: 'hp', label: 'Hit points', type: 'number', default: 10 }, { key: 'hp_max', label: 'Hit point maximum', type: 'number', default: 10 }] },
+    ],
+    animations: [
+      preset('Fireball', [
+        { type: 'projectile', color: '#ff7a1a', size: 0.6, duration: 0.55, at: 'to', trail: true, together: false },
+        { type: 'burst', color: '#ff5a00', size: 3.5, duration: 0.6, at: 'to', trail: false, together: false },
+        { type: 'ring', color: '#ffd166', size: 4, duration: 0.7, at: 'to', trail: false, together: true },
+      ]),
+      preset('Healing light', [
+        { type: 'glow', color: '#7dffb0', size: 1.6, duration: 1.1, at: 'from', trail: false, together: false },
+        { type: 'ring', color: '#d4ffe6', size: 1.8, duration: 0.9, at: 'from', trail: false, together: true },
+      ]),
+      preset('Shockwave', [
+        { type: 'ring', color: '#e8eef4', size: 5, duration: 0.7, at: 'from', trail: false, together: false },
+        { type: 'ring', color: '#e8eef4', size: 3.5, duration: 0.6, at: 'from', trail: false, together: true },
+      ]),
+    ],
+    tiles: [
+      { id: 'wall', name: 'Stone wall', color: '#6b6f76', blocksSight: true, blocksMove: true },
+      { id: 'door', name: 'Wooden door', color: '#8a5a2b', blocksSight: true, blocksMove: true },
+      { id: 'open', name: 'Open door', color: '#c9a36a', blocksSight: false, blocksMove: false },
+      { id: 'water', name: 'Water', color: '#2f6f9f', blocksSight: false, blocksMove: false },
+    ],
+    tracks: [
+      { id: 'track-hall', name: 'Hall ambience', kind: 'music', volume: 0.5, loop: true, fadeIn: 2, fadeOut: 2 },
+      { id: 'track-shrine', name: 'Shrine song', kind: 'music', volume: 0.6, loop: true, fadeIn: 1.5, fadeOut: 3 },
+      { id: 'track-chime', name: 'Chime', kind: 'effect', volume: 0.8, loop: false },
+      { id: 'track-alarm', name: 'Alarm', kind: 'effect', volume: 0.7, loop: false },
+    ] as Record<string, unknown>[],
+    entities: [...GUIDE, ...SHEETS],
+    maps: [hall()],
+    tokens: [
+      { id: 't-pip', mapId: 'hall', entityId: 'pip', label: 'Pip', x: 2, y: 6, size: 1, color: '#3b82c4', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0 },
+      { id: 't-dummy', mapId: 'hall', entityId: 'dummy', label: 'Training dummy', x: 10, y: 10, size: 1, color: '#b08d57', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'none' } },
+      { id: 't-sentry', mapId: 'hall', entityId: 'sentry', label: 'Sentry', x: 17, y: 11, size: 1, color: '#c0392b', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'hop', speed: 5 } },
+      { id: 't-wisp', mapId: 'hall', entityId: null, label: 'Wisp', x: 23, y: 4, size: 1, color: '#9b8cff', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'blink', speed: 4 } },
+    ],
+    scripts: SCRIPTS.map((s) => ({ ...s, enabled: true, runAs: 'gm', status: 'approved' })),
+  };
+}

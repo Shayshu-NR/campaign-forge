@@ -1847,10 +1847,12 @@ export class Engine {
   }
 
   /** Creates a new campaign from an export file. Ids are regenerated and references remapped. */
-  async importCampaign(user: User, file: any, saveScript: (ctx: Ctx, input: any) => Promise<unknown>, ids = new Map<string, string>()): Promise<Campaign> {
+  async importCampaign(user: User, file: any, saveScript: (ctx: Ctx, input: any) => Promise<unknown>, ids = new Map<string, string>(), prepare?: (ctx: Ctx) => Promise<void>): Promise<Campaign> {
     if (obj(file, 'file').format !== 'campaign-forge/v1') throw new HttpError(400, 'This is not a Campaign Forge export (format "campaign-forge/v1")');
     const campaign = await this.createCampaign(user, obj(file.campaign, 'campaign'));
     const ctx = await this.ctxForUser(campaign.id, user);
+    // For a file whose uploads have to be made once the campaign exists to hold them.
+    await prepare?.(ctx);
     if (file.campaign.calendar) await this.updateCampaign(ctx, { calendar: file.campaign.calendar });
     if (file.campaign.time) await this.setTime(ctx, { time: file.campaign.time });
     for (const s of file.sessions ?? []) {

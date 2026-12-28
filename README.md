@@ -17,6 +17,9 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   movement or both) and paint maps with them. Mark out areas that react when tokens walk in or
   out, or when someone clicks them: write in the log, change the music, lift the fog, swap tiles
   to open a door, or run a script.
+- **A tutorial campaign**: "Start the tutorial" on your list of campaigns makes a small campaign
+  to play through alone: a map with six stations that each show a feature, and guide pages for
+  the rest.
 - **Tokens that walk**: tokens travel smoothly to where they are moved, on every screen. Each
   token can glide, hop or blink at its own speed, and show its own picture or sprite strip for
   standing and for walking in each direction.

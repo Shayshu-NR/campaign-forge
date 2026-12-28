@@ -213,8 +213,20 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
     ...(isGm ? { gmData: toPatch(gmData, entity.gmData) } : {}),
   })).then((ok) => { setSaved(ok); if (ok) setTimeout(() => setSaved(false), 2000); });
 
+  // A sheet that is only writing (a page of notes, a handout) is read first and filled in second.
+  const pageLike = !template && !!entity.body && !Object.keys(entity.data).length;
+  const notes = (
+      <section className="stack">
+        {!pageLike && <h3>Notes</h3>}
+        <Notes body={entity.body} canEdit={canEdit} onSave={(body) => api('PATCH', url, { body })} entities={snap.entities} campaignId={snap.campaign.id} onMissing={onMissing}
+          empty={canEdit ? 'Nothing written yet. Notes can link to other sheets with [[their name]].' : 'No notes.'} />
+        <Backlinks entity={entity} entities={snap.entities} campaignId={snap.campaign.id} />
+      </section>
+  );
   return (
     <div className="sheet stack">
+    {pageLike && notes}
+    {pageLike && <hr />}
     <Abilities entity={entity} snap={snap} base={base} canEdit={canEdit} onAim={onAim} />
     <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="row">
@@ -271,12 +283,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
         </div>
       )}
     </form>
-      <section className="stack">
-        <h3>Notes</h3>
-        <Notes body={entity.body} canEdit={canEdit} onSave={(body) => api('PATCH', url, { body })} entities={snap.entities} campaignId={snap.campaign.id} onMissing={onMissing}
-          empty={canEdit ? 'Nothing written yet. Notes can link to other sheets with [[their name]].' : 'No notes.'} />
-        <Backlinks entity={entity} entities={snap.entities} campaignId={snap.campaign.id} />
-      </section>
+      {!pageLike && notes}
     </div>
   );
 }

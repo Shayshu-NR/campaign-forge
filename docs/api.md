@@ -42,6 +42,7 @@ unless noted. "GM" means a game master of the campaign; "admin" means a server a
 | `GET /campaigns`, `POST /campaigns` | List yours; create (`{ name, system?, description? }`) | Signed in |
 | `POST /campaigns/join` | `{ code }` joins as a player | Signed in |
 | `POST /campaigns/import` | Body is an export file; creates a new campaign | Signed in |
+| `POST /campaigns/tutorial` | Creates the tutorial campaign, with you as its game master | Signed in |
 | `GET /campaigns/:cid` | Snapshot: campaign, members, sheets, templates, sessions, maps, tokens, combat, log, `lastSeq` | Member |
 | `PATCH /campaigns/:cid` | `{ name?, system?, description?, activeMapId?, calendar? }` | GM |
 | `DELETE /campaigns/:cid` | Deletes the campaign | GM |

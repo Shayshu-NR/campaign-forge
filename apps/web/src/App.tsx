@@ -105,6 +105,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [code, setCode] = useState('');
   const create = useAction();
   const join = useAction();
+  const tutorial = useAction();
   const load = () => api('GET', '/campaigns').then(setCampaigns);
   useEffect(() => void load(), []);
   const open = (id: string) => (location.hash = `#/c/${id}/table`);
@@ -125,6 +126,16 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         <section>
           <h2>Your campaigns</h2>
           {campaigns?.length === 0 && <p className="muted">You are not in a campaign yet. Start one, or join with an invite code from your game master.</p>}
+          <div className="tutorial-offer">
+            <div>
+              <strong>New here? Take the tour.</strong>
+              <p className="muted">The tutorial is a small campaign you run yourself: a map with six stations to walk through, and guide pages for everything else.</p>
+            </div>
+            <button className={campaigns?.length ? '' : 'primary'} disabled={tutorial.busy} onClick={() => tutorial.run(async () => open((await api('POST', '/campaigns/tutorial')).id))}>
+              {tutorial.busy ? 'Setting up…' : 'Start the tutorial'}
+            </button>
+          </div>
+          {tutorial.error && <p className="error" role="alert">{tutorial.error}</p>}
           <ul className="campaign-list">
             {campaigns?.map((c) => (
               <li key={c.id}>
