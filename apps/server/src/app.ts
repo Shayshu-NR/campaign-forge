@@ -8,6 +8,7 @@ import { TUTORIAL_SOUNDS, tutorialCampaign } from './tutorial.js';
 import { Auth } from './auth.js';
 import { Compendium, MAX_PACK_BYTES, requireAdmin } from './compendium.js';
 import { registerMcp } from './mcp.js';
+import { MAX_MOD_BYTES, Mods } from './mods.js';
 import { openDb, type Db } from './db.js';
 import { Engine, viewFor, type Ctx, type StoredEvent } from './engine.js';
 import { initSandbox } from './sandbox.js';
@@ -55,6 +56,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   const auth = new Auth(db, options.allowRegistration ?? true);
   const engine = new Engine(db);
   const scripts = new ScriptRunner(engine);
+  const mods = new Mods(engine, scripts);
   const assets = new Assets(db, options.assetsDir);
   const compendium = new Compendium(db, engine);
   const webhooks = new Webhooks(db, engine, options.webhooks);
@@ -221,6 +223,13 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.delete('/api/campaigns/:cid/templates/:id', done((ctx, req) => engine.deleteTemplate(ctx, p(req).id)));
 
   registerMcp(app, { engine, auth, compendium });
+
+  // ---- mods ----
+  app.get('/api/campaigns/:cid/mods', inCampaign((ctx) => mods.list(ctx)));
+  app.post('/api/campaigns/:cid/mods', { bodyLimit: MAX_MOD_BYTES }, inCampaign((ctx, req) => mods.install(ctx, body(req))));
+  app.post('/api/campaigns/:cid/mods/build', inCampaign((ctx, req) => mods.build(ctx, body(req))));
+  app.patch('/api/campaigns/:cid/mods/:id', inCampaign((ctx, req) => mods.update(ctx, p(req).id, body(req))));
+  app.delete('/api/campaigns/:cid/mods/:id', inCampaign((ctx, req) => mods.remove(ctx, p(req).id, q(req).sheets === 'true')));
 
   // ---- compendium -------------------------------------------------------------------------
   app.get('/api/packs', async (req) => (await user(req), compendium.packs()));

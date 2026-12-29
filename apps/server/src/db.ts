@@ -333,6 +333,27 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE sessions ADD COLUMN reminded_at BIGINT;
   `,
+  // 18: mods installed in a campaign, and which scripts each brought
+  `
+  CREATE TABLE IF NOT EXISTS mods (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    mod_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    requires TEXT NOT NULL DEFAULT '[]',
+    settings TEXT NOT NULL DEFAULT '[]',
+    setting_values TEXT NOT NULL DEFAULT '{}',
+    made TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    installed_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    UNIQUE (campaign_id, mod_id)
+  );
+  ALTER TABLE scripts ADD COLUMN mod_id TEXT;
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

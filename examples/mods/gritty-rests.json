@@ -1,0 +1,47 @@
+{
+  "format": "campaign-forge-mod",
+  "id": "gritty-rests",
+  "name": "Gritty rests",
+  "version": "1.0.0",
+  "description": "Slows the game down: a long rest needs a safe place, nobody rests during a fight, and a natural 1 on an attack is a fumble everyone hears about.",
+  "author": "Campaign Forge examples",
+  "settings": [
+    {
+      "key": "safeAreas",
+      "label": "Areas where the party can sleep",
+      "type": "text",
+      "default": "Inn, Camp",
+      "help": "Names of map areas, separated by commas. A long rest is refused unless the character's token stands in one."
+    },
+    {
+      "key": "fumbles",
+      "label": "Announce fumbles",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "luck",
+      "label": "Bonus to every roll labelled \"luck\"",
+      "type": "number",
+      "default": 0
+    }
+  ],
+  "scripts": [
+    {
+      "name": "Rests",
+      "source": "// A long rest needs a safe place, and no rest happens in a fight.\nrule('rest', (r) => {\n  if (combat.get().active) return r.cancel('Nobody rests in the middle of a fight');\n  if (r.kind !== 'long' || !r.sheet) return;\n  const safe = String(settings.get('safeAreas') || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\n  if (!safe.length) return;\n  const map = maps.active();\n  const token = map && tokens.list(map.id).find((t) => t.entityId === r.sheet.id);\n  if (!token) return; // not on the map: the game master decides\n  const here = maps.areas(map.id).filter((a) => a.cells.includes(token.x + ',' + token.y));\n  if (!here.some((a) => safe.includes(a.name.toLowerCase()))) r.cancel(r.sheet.name + ' needs somewhere safe to sleep: ' + safe.join(' or '));\n});\n"
+    },
+    {
+      "name": "Dice",
+      "source": "rule('roll', (r) => {\n  const luck = Number(settings.get('luck')) || 0;\n  if (luck) r.add(luck, 'Luck');\n}, { label: 'luck' });\n\non('dice.rolled', (e) => {\n  if (!settings.get('fumbles')) return;\n  const d20 = (e.payload.terms || []).find((t) => t.sides === 20 && t.rolls && t.rolls.length === 1);\n  if (d20 && d20.rolls[0] === 1 && /attack/i.test(e.payload.label || '')) chat.send(e.actor.name + ' fumbles. Roll on [[Fumbles]].');\n});\n"
+    }
+  ],
+  "sheets": [
+    {
+      "name": "Fumbles",
+      "kind": "note",
+      "visibility": "party",
+      "body": "What happens on a natural 1.\n\n| d6 | Fumble |\n|---|---|\n| 1 | Your weapon slips from your hand and lands 1d4 squares away. |\n| 2 | You stumble and fall prone. |\n| 3 | You leave yourself open: the next attack against you has the upper hand. |\n| 4 | You hit the nearest ally for half damage. |\n| 5 | Your bowstring, strap or buckle snaps. It takes a turn to fix. |\n| 6 | Nothing but embarrassment. |\n"
+    }
+  ]
+}

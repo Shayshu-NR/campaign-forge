@@ -2,6 +2,7 @@ import { animationLength } from '@campaign-forge/core';
 import type { Hit, ScriptInfo, ScriptLog } from '@campaign-forge/core';
 import type { Compendium } from './compendium.js';
 import { viewFor, type Ctx, type Engine, type StoredEvent } from './engine.js';
+import type { RuleAnswer, RuleName } from './engine.js';
 import { compile, runScript, type Invocation } from './sandbox.js';
 import { HttpError, newId, oneOf, str } from './util.js';
 
@@ -13,7 +14,7 @@ const LOG_KEEP = 300;
 const fromRow = (r: any): ScriptInfo => ({
   id: r.id, campaignId: r.campaign_id, name: r.name, source: r.source, enabled: !!r.enabled,
   subscriptions: JSON.parse(r.subscriptions), commands: JSON.parse(r.commands), error: r.error, updatedAt: r.updated_at,
-  authorId: r.author_id, authorName: r.author_name ?? null, runAs: r.run_as, status: r.status, reviewNote: r.review_note,
+  modId: r.mod_id ?? null, authorId: r.author_id, authorName: r.author_name ?? null, runAs: r.run_as, status: r.status, reviewNote: r.review_note,
 });
 const SELECT = 'SELECT s.*, u.username AS author_name FROM scripts s LEFT JOIN users u ON u.id = s.author_id';
 
@@ -40,6 +41,7 @@ export class ScriptRunner {
     engine.scriptHook = (e) => this.onEvent(e);
     engine.commandHook = (ctx, name, args) => this.onCommand(ctx, name, args);
     engine.damageHook = (ctx, hit) => this.onDamage(ctx, hit);
+    engine.ruleHook = (ctx, name, facts) => this.onRule(ctx, name, facts);
   }
 
   private get db() {
@@ -77,18 +79,21 @@ export class ScriptRunner {
     }
   }
 
-  async create(ctx: Ctx, input: any): Promise<ScriptInfo> {
+  /** Set by the mods module: what a mod's script reads with settings.get(key). */
+  modSetting: ((modRowId: string, key: string) => Promise<unknown>) | null = null;
+
+  async create(ctx: Ctx, input: any, modId: string | null = null): Promise<ScriptInfo> {
     if (ctx.role === 'spectator') throw new HttpError(403, 'Spectators cannot use scripts');
     const isGm = ctx.role === 'gm';
     const source = str(input.source ?? '', 'source', MAX_SOURCE, 0);
     const info = await this.analyse(source);
     const id = newId();
     await this.db.run(
-      `INSERT INTO scripts (id, campaign_id, name, source, enabled, subscriptions, commands, error, updated_at, author_id, run_as, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO scripts (id, campaign_id, name, source, enabled, subscriptions, commands, error, updated_at, author_id, run_as, status, mod_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [id, ctx.campaignId, str(input.name, 'name', 80), source, input.enabled === false ? 0 : 1,
         JSON.stringify(info.subscriptions), JSON.stringify(info.commands), info.error, Date.now(),
-        ctx.userId, isGm ? 'gm' : 'player', isGm ? 'approved' : 'pending']);
+        ctx.userId, isGm ? 'gm' : 'player', isGm ? 'approved' : 'pending', isGm ? modId : null]);
     const script = await this.get(ctx, id);
     if (!isGm) await this.engine.emit(ctx, 'script.submitted', { scriptId: id, name: script.name, author: ctx.actor.name }, { audience: 'gm' });
     return script;
@@ -191,6 +196,32 @@ export class ScriptRunner {
       };
     }
     return hit;
+  }
+
+  /**
+   * Offers something about to happen (a roll, a move, a rest) to every game master script with a
+   * rule for it, in order of name. Each may change its number, send a move elsewhere, or stop it.
+   * A script that fails changes nothing.
+   */
+  private async onRule(ctx: Ctx, name: RuleName, facts: Record<string, unknown>): Promise<RuleAnswer> {
+    let answer: RuleAnswer = { value: typeof facts.value === 'number' ? facts.value : null, to: (facts.to as RuleAnswer['to']) ?? null, stopped: null, notes: [] };
+    const scripts = (await this.enabled(ctx.campaignId)).filter((s) => s.runAs === 'gm' && s.subscriptions.includes(`rule.${name}`));
+    for (const script of scripts) {
+      const runCtx = await this.ctxFor(script, ctx.depth + 1);
+      if (!runCtx) continue;
+      const out: { output?: string } = {};
+      const error = await this.execute({ ...runCtx, filtering: true }, script, { kind: 'filter', name, payload: { ...facts, value: answer.value ?? undefined, to: answer.to ?? undefined } }, out);
+      if (error || !out.output) continue;
+      const said = JSON.parse(out.output) as RuleAnswer;
+      if (said.value !== null && !Number.isFinite(said.value)) continue;
+      answer = {
+        value: said.value, to: said.to && Number.isFinite(said.to.x) && Number.isFinite(said.to.y) ? said.to : answer.to,
+        stopped: said.stopped ? String(said.stopped).slice(0, 200) : null,
+        notes: [...answer.notes, ...said.notes.slice(0, 20).map((n) => ({ by: script.name, text: String(n.text ?? '').slice(0, 80), from: Number(n.from) || 0, to: Number(n.to) || 0 }))],
+      };
+      if (answer.stopped) break;
+    }
+    return answer;
   }
 
   private async onCommand(ctx: Ctx, name: string, args: string[]): Promise<boolean> {
@@ -346,6 +377,7 @@ export class ScriptRunner {
         const o = a.options ?? {};
         return await e.dealDamage(ctx, { target: target.id, amount: a.amount, heal: a.heal, type: o.type, sourceId: find(o.source)?.id, ability: o.ability });
       }
+      case 'settings.get': return script.modId && this.modSetting ? this.modSetting(script.modId, String(a.key)) : null;
       case 'state.get': {
         const row = await this.db.get('SELECT value FROM script_state WHERE script_id = ? AND key = ?', [script.id, String(a.key)]) as { value: string } | undefined;
         return row ? JSON.parse(row.value) : null;

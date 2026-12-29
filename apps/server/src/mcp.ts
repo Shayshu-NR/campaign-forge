@@ -109,7 +109,7 @@ export function registerMcp(app: FastifyInstance, deps: { engine: Engine; auth: 
         const snap = await engine.snapshot(ctx, user);
         const map = snap.maps.find((m) => m.id === (a.map ?? snap.campaign.activeMapId));
         if (!map) throw new HttpError(404, 'There is no map on the table');
-        return { map: { id: map.id, name: map.name, cols: map.cols, rows: map.rows, areas: (map.areas ?? []).map((r: any) => ({ name: r.name, x: r.x, y: r.y, w: r.w, h: r.h })) },
+        return { map: { id: map.id, name: map.name, cols: map.cols, rows: map.rows, areas: (map.areas ?? []).map((r) => ({ name: r.name, cells: r.cells })) },
           tokens: snap.tokens.filter((t) => t.mapId === map.id).map((t) => ({ id: t.id, label: t.label, x: t.x, y: t.y, size: t.size, hidden: t.hidden, sheet: snap.entities.find((e) => e.id === t.entityId)?.name ?? null })) };
       } },
     { name: 'move_token', description: 'Move a token to a square of its map. Players can move only tokens of their own sheets.', props: { token: text('The token\'s id, from map_state.'), x: N, y: N }, required: ['token', 'x', 'y'],

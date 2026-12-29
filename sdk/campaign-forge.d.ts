@@ -324,6 +324,59 @@ interface DamageHandlerOptions {
  */
 declare function damage(handler: (hit: IncomingHit) => void, options?: DamageHandlerOptions): void;
 
+/** What every rule is told. */
+interface RuleFacts {
+  /** Who is doing it. */
+  by: { id: string; name: string; role: 'gm' | 'player' | 'spectator' };
+  /** The sheet it concerns, if any, and the names of the items that sheet has in use. */
+  sheet: { id: string; name: string; kind: string; ownerId: string | null } | null;
+  items: string[];
+  /** Stops it. The reason is shown to whoever tried. */
+  cancel(reason?: string): void;
+}
+interface NumberRule extends RuleFacts {
+  /** The number being settled. Assigning to it changes it. */
+  value: number;
+  add(n: number, reason?: string): void;
+  set(n: number, reason?: string): void;
+  multiply(factor: number, reason?: string): void;
+}
+interface RollRule extends NumberRule { expr: string; label: string; text: string; secret: boolean }
+interface InitiativeRule extends NumberRule { name: string; rolled: boolean }
+interface MoveRule extends RuleFacts {
+  to: { x: number; y: number };
+  from: { x: number; y: number };
+  token: { id: string; label: string; size: number };
+  map: { id: string; name: string };
+  /** Sends the token to another cell instead. */
+  redirect(x: number, y: number): void;
+}
+interface RestRule extends RuleFacts { kind: 'short' | 'long' }
+interface LevelUpRule extends RuleFacts { path: string; level: number; characterLevel: number; creating: boolean }
+interface RuleOptions {
+  /** Only for this sheet, by name or id. */
+  entity?: string;
+  /** Only when the sheet has this item in use. */
+  item?: string;
+  /** Only for rolls whose label contains this. */
+  label?: string;
+}
+
+/**
+ * Steps in before something is settled, and may change or stop it. Game master scripts only.
+ *
+ *     rule('roll', (r) => r.add(1, 'Bless'), { entity: 'Vex', label: 'attack' });
+ *     rule('move', (m) => { if (m.to.x === 9) m.cancel('The portcullis is down'); });
+ */
+declare function rule(name: 'roll', handler: (roll: RollRule) => void, options?: RuleOptions): void;
+declare function rule(name: 'initiative', handler: (initiative: InitiativeRule) => void, options?: RuleOptions): void;
+declare function rule(name: 'move', handler: (move: MoveRule) => void, options?: RuleOptions): void;
+declare function rule(name: 'rest', handler: (rest: RestRule) => void, options?: RuleOptions): void;
+declare function rule(name: 'levelup', handler: (levelUp: LevelUpRule) => void, options?: RuleOptions): void;
+
+/** What the game master chose for the mod this script came with. Null for unknown keys and in scripts outside a mod. */
+declare const settings: { get<T extends Json = Json>(key: string): T | null };
+
 interface AbilityUse {
   /** What the ability's roll did, when it is set to damage or healing. Only in the result of entities.use. */
   hits?: DamageDealt[];

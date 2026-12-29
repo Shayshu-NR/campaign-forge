@@ -35,7 +35,7 @@ export const LIMITS = { timeoutMs: 1000, memoryBytes: 32 * 1024 * 1024, stackByt
 /** Builds the script-facing API on top of `__host`. Runs inside the sandbox. */
 const PRELUDE = `
 (() => {
-  const subs = [], cmds = {}, filters = [];
+  const subs = [], cmds = {}, filters = [], rules = [];
   const host = globalThis.__host;
   delete globalThis.__host;
   const call = (op, args) => {
@@ -50,6 +50,11 @@ const PRELUDE = `
     command: (name, fn) => { cmds[String(name).toLowerCase()] = fn; },
     // damage(fn, { item: 'Ember ward' }): runs before a hit lands, and may change it.
     damage: (fn, options) => { if (typeof fn === 'function') filters.push([fn, options || {}]); },
+    // rule('roll', (r) => r.add(1, 'Bless'), { entity: 'Vex' }): runs before something is settled, and may change or stop it.
+    rule: (name, fn, options) => {
+      if (!['roll', 'initiative', 'move', 'rest', 'levelup'].includes(String(name))) throw new Error('There is no rule "' + name + '". The rules are roll, initiative, move, rest and levelup.');
+      if (typeof fn === 'function') rules.push([String(name), fn, options || {}]);
+    },
     // area('Boss room', { enter(e) {}, leave(e) {}, click(e) {} }): runs when a token walks in or out of that area, or someone clicks it.
     area: (name, handlers) => {
       const wanted = String(name).toLowerCase();
@@ -186,10 +191,12 @@ const PRELUDE = `
       rules: () => call('combat.rules'),
     },
     state: { get: (key) => call('state.get', { key }), set: (key, value) => call('state.set', { key, value }) },
+    // What the game master chose for this script's mod. Null in a script that is not part of one.
+    settings: { get: (key) => call('settings.get', { key }) },
   };
   Object.assign(globalThis, api);
   globalThis.console = { log: api.log, info: api.log, warn: api.log, error: api.log };
-  globalThis.__meta = () => JSON.stringify({ subscriptions: [...new Set(subs.map((s) => s[0]).concat(filters.length ? ['damage.incoming'] : []))], commands: Object.keys(cmds) });
+  globalThis.__meta = () => JSON.stringify({ subscriptions: [...new Set(subs.map((s) => s[0]).concat(filters.length ? ['damage.incoming'] : [], rules.map((r) => 'rule.' + r[0])))], commands: Object.keys(cmds) });
   // Offers a hit to each damage handler it concerns, in the order they were written, and returns what is left of it.
   const filterHit = (hit) => {
     const lower = (v) => String(v).toLowerCase();
@@ -230,13 +237,47 @@ const PRELUDE = `
     }
     return JSON.stringify({ amount, notes });
   };
+  // Offers something about to happen to each rule written for it, and returns what they made of it.
+  const applyRules = (name, p) => {
+    const lower = (v) => String(v).toLowerCase();
+    const notes = [];
+    let value = typeof p.value === 'number' ? p.value : null, to = p.to || null, stopped = null;
+    for (const [rule, fn, o] of rules) {
+      if (rule !== name || stopped !== null) continue;
+      if (o.item && !(p.items || []).some((n) => lower(n) === lower(o.item))) continue;
+      if (o.entity && !(p.sheet && (p.sheet.id === o.entity || lower(p.sheet.name) === lower(o.entity)))) continue;
+      if (o.label && !lower(p.label || '').includes(lower(o.label))) continue;
+      const change = (next, reason) => {
+        if (value === null) throw new Error('There is no number to change in a "' + name + '" rule');
+        next = Number(next);
+        if (!Number.isFinite(next)) throw new Error('A rule must leave a number');
+        if (next !== value || reason) notes.push({ text: String(reason || o.item || ''), from: value, to: next });
+        value = next;
+      };
+      fn({
+        ...p,
+        get value() { return value; },
+        set value(v) { change(v, ''); },
+        get to() { return to; },
+        add: (n, reason) => change(value + Number(n), reason),
+        set: (n, reason) => change(n, reason),
+        multiply: (f, reason) => change(Math.floor(value * Number(f)), reason),
+        redirect: (x, y) => {
+          if (!to) throw new Error('Only a "move" rule can send something elsewhere');
+          to = { x: Math.floor(Number(x)), y: Math.floor(Number(y)) };
+        },
+        cancel: (reason) => { stopped = String(reason || o.item || 'A rule of this campaign does not allow that').slice(0, 200); },
+      });
+    }
+    return JSON.stringify({ value, to, stopped, notes });
+  };
   globalThis.__dispatch = (kind, name, json) => {
     const p = JSON.parse(json);
     if (kind === 'command') {
       if (!cmds[name]) throw new Error('This script has no command "' + name + '"');
       cmds[name](p.args, p.ctx);
     } else if (kind === 'filter') {
-      return filterHit(p);
+      return name === 'damage' ? filterHit(p) : applyRules(name, p);
     } else {
       for (const [pattern, fn] of subs) if (matches(pattern, name)) fn(p);
     }

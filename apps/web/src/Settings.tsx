@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
+import { Mods } from './Mods';
 import { Webhooks } from './Webhooks';
 import { CalendarSettings } from './Clock';
 
@@ -209,6 +210,7 @@ export function Settings(props: PanelProps) {
       {isGm && <CombatSettings {...props} />}
       {isGm && <ProgressionSettings {...props} />}
       {snap.role === 'gm' && <CalendarSettings {...props} />}
+      {snap.role === 'gm' && <Mods {...props} />}
       {snap.role === 'gm' && <Webhooks base={base} />}
       <section>
         <h2>API keys</h2>

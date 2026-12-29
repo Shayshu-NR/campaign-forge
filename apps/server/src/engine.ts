@@ -243,6 +243,18 @@ function publicCombat(c: Combat): Combat {
   return { ...c, combatants, currentId: combatants.some((x) => x.id === c.currentId) ? c.currentId : null };
 }
 
+/** The moments a script may step in before the outcome is settled, besides damage. */
+export type RuleName = 'roll' | 'initiative' | 'move' | 'rest' | 'levelup';
+export interface RuleAnswer {
+  /** The number in question, if there is one: a roll's total, an initiative. */
+  value: number | null;
+  /** Where a move ends up. */
+  to: { x: number; y: number } | null;
+  /** Why it may not happen, if a rule stopped it. */
+  stopped: string | null;
+  notes: { by: string; text: string; from: number; to: number }[];
+}
+
 export class Engine {
   listeners = new Set<(e: StoredEvent) => void>();
   /** Set by the script runner. Called once per event, after the command that caused it has finished its writes. */
@@ -250,6 +262,29 @@ export class Engine {
   commandHook: ((ctx: Ctx, name: string, args: string[]) => Promise<boolean>) | null = null;
   /** Set by the script runner. Offers a hit to the scripts that change damage, and returns what they made of it. */
   damageHook: ((ctx: Ctx, hit: Hit) => Promise<Hit>) | null = null;
+  ruleHook: ((ctx: Ctx, name: RuleName, facts: Record<string, unknown>) => Promise<RuleAnswer>) | null = null;
+
+  /**
+   * Asks the campaign's scripts about something that is about to happen. They may change its
+   * number, send a move elsewhere, or stop it, in which case the person is told why. A script that
+   * is itself answering such a question is not asked again, so rules cannot chase each other.
+   */
+  async rule(ctx: Ctx, name: RuleName, facts: Record<string, unknown>): Promise<RuleAnswer> {
+    const unchanged: RuleAnswer = { value: typeof facts.value === 'number' ? facts.value : null, to: (facts.to as RuleAnswer['to']) ?? null, stopped: null, notes: [] };
+    if (!this.ruleHook || ctx.filtering) return unchanged;
+    const answer = await this.ruleHook(ctx, name, { ...facts, by: { id: ctx.actor.id, name: ctx.actor.name, role: ctx.role } });
+    if (answer.stopped) throw new HttpError(400, answer.stopped);
+    return answer;
+  }
+  /** What a rule is told about a sheet: who it is and what it has in use. */
+  async ruleSheet(campaignId: string, entityId: string | null | undefined): Promise<{ sheet: { id: string; name: string; kind: string; ownerId: string | null } | null; items: string[] }> {
+    const row = entityId ? await this.db.get('SELECT * FROM entities WHERE id = ? AND campaign_id = ?', [entityId, campaignId]) : null;
+    if (!row) return { sheet: null, items: [] };
+    const e = entityFromRow(row);
+    const held = itemsOf(e.data).filter((i) => i.equipped).map((i) => i.id);
+    const names = held.length ? (await this.db.all('SELECT id, name FROM entities WHERE campaign_id = ?', [campaignId]) as { id: string; name: string }[]).filter((r) => held.includes(r.id)).map((r) => r.name) : [];
+    return { sheet: { id: e.id, name: e.name, kind: e.kind, ownerId: e.ownerId }, items: names };
+  }
   /** Events waiting for scripts, per campaign. */
   private pending = new Map<string, { queue: StoredEvent[]; draining: boolean }>();
   private chains = new Map<string, Promise<void>>();
@@ -1312,10 +1347,15 @@ export class Engine {
         : null;
       if (!ownersOnly || !owner || owner !== ctx.userId) throw new HttpError(403, 'You can only move tokens for sheets you own');
     }
+    const want = { x: patch.x === undefined ? before.x : int(patch.x, 'x', 0, map.cols - 1), y: patch.y === undefined ? before.y : int(patch.y, 'y', 0, map.rows - 1) };
+    if (want.x !== before.x || want.y !== before.y) {
+      const to = (await this.rule(ctx, 'move', { to: want, from: { x: before.x, y: before.y }, token: { id: before.id, label: before.label, size: before.size }, map: { id: map.id, name: map.name }, ...(await this.ruleSheet(ctx.campaignId, before.entityId)) })).to;
+      if (to) Object.assign(want, { x: Math.max(0, Math.min(map.cols - 1, to.x)), y: Math.max(0, Math.min(map.rows - 1, to.y)) });
+    }
     const next: Token = {
       ...before,
-      x: patch.x === undefined ? before.x : int(patch.x, 'x', 0, map.cols - 1),
-      y: patch.y === undefined ? before.y : int(patch.y, 'y', 0, map.rows - 1),
+      x: want.x,
+      y: want.y,
       label: patch.label === undefined ? before.label : str(patch.label, 'label', 60),
       size: patch.size === undefined ? before.size : int(patch.size, 'size', 1, 8),
       color: patch.color === undefined ? before.color : str(patch.color, 'color', 30),
@@ -1391,8 +1431,14 @@ export class Engine {
         if (!sheet) return c;
         const bonus = field ? sheet.data[field] : 0;
         return { ...c, initiative: rollDice('1d20').total + (typeof bonus === 'number' ? bonus : 0) };
-      }).sort((a, b) => b.initiative - a.initiative);
+      });
     }
+    if (this.ruleHook) {
+      const ruled: typeof combatants = [];
+      for (const c of combatants) ruled.push({ ...c, initiative: (await this.rule(ctx, 'initiative', { value: c.initiative, name: c.name, rolled: !!input.roll, ...(await this.ruleSheet(ctx.campaignId, c.entityId)) })).value ?? c.initiative });
+      combatants = ruled;
+    }
+    if (input.roll || this.ruleHook) combatants = [...combatants].sort((a, b) => b.initiative - a.initiative);
     const combat: Combat = { active: true, round: 1, currentId: combatants[0]?.id ?? null, combatants };
     await this.saveCombat(ctx, combat, 'combat.started');
     if (combat.currentId) await this.emitTurn(ctx, combat);
@@ -2198,6 +2244,10 @@ export class Engine {
     // Only scripts may roll without a trace; people's rolls are always logged.
     if (opts.silent && ctx.actor.type === 'script') return result;
     const label = opts.label ? str(opts.label, 'label', 120) : '';
+    const ruled = await this.rule(ctx, 'roll', { value: result.total, expr: result.expr, label, text: result.text, secret: !!opts.secret, ...(await this.ruleSheet(ctx.campaignId, opts.entityId)) });
+    if (ruled.notes.length && ruled.value !== null) {
+      result = { ...result, total: ruled.value, text: `${result.text} ${ruled.notes.map((n) => `${n.to - n.from < 0 ? '−' : '+'} ${Math.abs(n.to - n.from)}${n.text ? ` (${n.text})` : ''}`).join(' ')}`, notes: ruled.notes };
+    }
     const audience = opts.secret ? (ctx.userId ? [ctx.userId] : 'gm') : 'all';
     await this.emit(ctx, 'dice.rolled', { ...result, label, secret: !!opts.secret }, { audience });
     return result;

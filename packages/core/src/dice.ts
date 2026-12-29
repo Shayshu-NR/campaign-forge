@@ -28,6 +28,8 @@ export interface RollResult {
   terms: DiceTerm[];
   /** Human readable breakdown, e.g. "2d6[4, 5] + 3". */
   text: string;
+  /** What the campaign's rules changed about it after the dice landed. */
+  notes?: { by: string; text: string; from: number; to: number }[];
 }
 
 export interface RollOptions {

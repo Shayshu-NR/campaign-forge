@@ -74,6 +74,7 @@ export class Progress {
     const path = lib[plan.path]!;
     if (path.follows) throw new HttpError(400, `${plan.path} keeps pace with ${path.follows}. Level up ${path.follows} instead.`);
     const campaign = await this.engine.campaign(ctx.campaignId, false);
+    await this.engine.rule(ctx, 'levelup', { path: plan.path, level: plan.level, characterLevel: number(sheet.data, 'level'), creating, ...(await this.engine.ruleSheet(ctx.campaignId, sheet.id)) });
     if (!isGm) {
       if (path.counts) {
         const allowed = creating ? 1 : levelAllowed(campaign.progression, sheet.data);
@@ -136,6 +137,8 @@ export class Progress {
     }
     const campaign = await this.engine.campaign(ctx.campaignId, false);
     const { hp, hpMax } = campaign.combatRules;
+    // A rule may refuse a rest: one sheet's when it was asked for by name, the whole party's otherwise.
+    for (const sheet of sheets) await this.engine.rule(ctx, 'rest', { kind, ...(await this.engine.ruleSheet(ctx.campaignId, sheet.id)) });
     for (const sheet of sheets) {
       const patch: Record<string, Json> = {};
       const pools = resourcesOf(sheet.data);

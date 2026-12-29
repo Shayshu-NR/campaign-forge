@@ -180,6 +180,8 @@ export interface ScriptInfo {
   commands: string[];
   error: string | null;
   updatedAt: number;
+  /** The installed mod this script came with, if any. */
+  modId: string | null;
   /** Who wrote it. Null for scripts made before authors were recorded. */
   authorId: string | null;
   authorName: string | null;

@@ -239,6 +239,50 @@ Three things to know:
 from a script, to a sheet by name or id, and return what happened. `damage.dealt` is the event
 afterwards, with `amount`, `original`, `notes`, `hpBefore`, `hpAfter` and `down`.
 
+### Rules
+
+Damage is not the only thing a script can change before it happens. `rule(name, handler, options)`
+steps into a roll, a fight's initiative, a token's move, a rest or a level-up. Like damage
+handlers, rules belong to game master scripts, run in order of script name, and cannot trigger
+each other.
+
+```ts
+// +1 to Vex's attack rolls while she carries the charm.
+rule('roll', (r) => r.add(1, 'Lucky charm'), { item: 'Lucky charm', label: 'attack' });
+
+// The first in the order always acts on at least 10.
+rule('initiative', (i) => { if (i.value < 10) i.set(10, 'Alert'); }, { entity: 'Vex' });
+
+// A slide: stepping on column 5 carries you one further. Players cannot pass the portcullis.
+rule('move', (m) => {
+  if (m.to.x === 5) m.redirect(6, m.to.y);
+  if (m.to.x === 9 && m.by.role !== 'gm') m.cancel('The portcullis is down');
+});
+
+rule('rest', (r) => { if (r.kind === 'long' && combat.get().active) r.cancel('Not in a fight'); });
+rule('levelup', (l) => { if (l.path === 'Wizard' && !l.items.includes('Spellbook')) l.cancel('A wizard needs a spellbook'); });
+```
+
+| Rule | The handler is given | It can |
+|---|---|---|
+| `roll` | `value` (the total), `expr`, `label`, `text`, `secret`, `sheet`, `items` | `add(n, why)`, `set(n, why)`, `multiply(f, why)`, `cancel(why)` |
+| `initiative` | `value`, `name`, `rolled`, `sheet`, `items` | the same |
+| `move` | `to`, `from`, `token`, `map`, `sheet`, `items` | `redirect(x, y)`, `cancel(why)` |
+| `rest` | `kind` (`short` or `long`), `sheet`, `items` | `cancel(why)` |
+| `levelup` | `path`, `level`, `characterLevel`, `creating`, `sheet`, `items` | `cancel(why)` |
+
+Every handler also gets `by`: `{ id, name, role }` of whoever is doing it. `sheet` is
+`{ id, name, kind, ownerId }` or null, and `items` the names of what that sheet has in use.
+Options narrow when a rule runs: `{ entity }` (a sheet's name or id), `{ item }` (in use by the
+sheet) and `{ label }` (text the roll's label contains).
+
+A cancelled action fails with the reason given, shown to whoever tried. Changes to a roll are added
+to its text and listed in its `notes`. Silent rolls a script makes for itself are not offered to
+rules.
+
+A script that is part of a [mod](mods.md) reads the game master's choices with
+`settings.get("key")`.
+
 ### Attacks, saves and conditions
 
 An ability that deals damage can ask for more than a roll:

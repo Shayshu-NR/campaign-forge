@@ -600,3 +600,13 @@ textarea.code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace
 .display-leave { position: absolute; right: 12px; bottom: 10px; color: var(--board-ink); opacity: 0; font-size: 0.85rem; }
 .display:hover .display-leave, .display-leave:focus { opacity: 0.7; }
 .as-player { margin: 0; padding: 8px 18px; max-width: none; background: color-mix(in srgb, var(--highlight) 18%, var(--sheet)); border-bottom: 1px solid var(--highlight); }
+
+/* Mods */
+.mods { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.mod { border: 1px solid var(--rule); border-radius: 4px; padding: 14px 16px; display: grid; gap: 8px; background: var(--sheet); }
+.mod p { margin: 0; }
+.mod-settings { border-top: 1px solid var(--rule); padding-top: 10px; max-width: 520px; }
+.mod-settings small { display: block; }
+.mod-make { flex-basis: 100%; border: 1px solid var(--rule); border-radius: 4px; padding: 14px 16px; }
+.mod-make fieldset { display: flex; flex-wrap: wrap; gap: 6px 18px; border: 1px solid var(--rule); border-radius: 4px; }
+label.button { flex: none; width: auto; display: inline-flex; align-items: center; border: 1px solid var(--ink); border-radius: 2px; padding: 6px 12px; cursor: pointer; }
