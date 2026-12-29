@@ -13,3 +13,4 @@ export * from './animation.js';
 export * from './terrain.js';
 export * from './motion.js';
 export * from './damage.js';
+export * from './progress.js';

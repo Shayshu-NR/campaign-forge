@@ -1,3 +1,4 @@
+import { DEFAULT_PROGRESSION } from './progress.js';
 import { describe, expect, it } from 'vitest';
 import { loopRegion, playbackOffset, SILENCE, type Track } from './audio.js';
 import { DEFAULT_CALENDAR } from './calendar.js';
@@ -38,7 +39,7 @@ describe('where a track is', () => {
 
 describe('audio events', () => {
   const base: Snapshot = {
-    campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' }, time: 0, audio: SILENCE },
+    campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, progression: DEFAULT_PROGRESSION, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' }, time: 0, audio: SILENCE },
     role: 'player', me: { id: 'u', username: 'u' }, members: [], entities: [], templates: [], sessions: [], tracks: [], animations: [], tiles: [], maps: [], tokens: [],
     combat: EMPTY_COMBAT, log: [], lastSeq: 0,
   };

@@ -39,19 +39,24 @@ export class Compendium {
     }));
   }
 
-  /** Entries whose name contains the query, names starting with it first. */
+  /**
+   * Entries whose name contains the query, names starting with it first. Where two packs hold the
+   * same name, the pack whose slug sorts first comes first, so a lookup by name gives the same
+   * answer after another pack is installed.
+   */
   async search(options: { packId?: string; kind?: string; query?: string; limit?: number; offset?: number }): Promise<PackEntry[]> {
     const where: string[] = [];
     const params: unknown[] = [];
     const term = (options.query ?? '').trim().toLowerCase().slice(0, 80).replace(/[\\%_]/g, (c) => `\\${c}`);
-    if (options.packId) { where.push('pack_id = ?'); params.push(options.packId); }
+    // A pack is named by its id, or by its slug, which stays the same when the pack is updated.
+    if (options.packId) { where.push('(pack_id = ? OR pack_id = (SELECT id FROM packs WHERE slug = ?))'); params.push(options.packId, options.packId); }
     if (options.kind) { where.push('kind = ?'); params.push(options.kind); }
     if (term) { where.push("name_key LIKE ? ESCAPE '\\'"); params.push(`%${term}%`); }
     const limit = Math.min(Math.max(1, Math.floor(Number(options.limit) || 50)), 200);
     const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
     const rows = await this.db.all(
       `SELECT id, pack_id, kind, name, summary FROM pack_entries ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-       ORDER BY CASE WHEN name_key LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END, name_key LIMIT ${limit} OFFSET ${offset}`,
+       ORDER BY CASE WHEN name_key LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END, name_key, (SELECT slug FROM packs WHERE packs.id = pack_entries.pack_id) LIMIT ${limit} OFFSET ${offset}`,
       [...params, `${term}%`]);
     return rows.map((r) => entryFromRow(r, false));
   }
@@ -83,6 +88,23 @@ export class Compendium {
       kind: entry.kind, name: overrides.name ?? entry.name, visibility: overrides.visibility, ownerId: overrides.ownerId,
       data: { ...data, ...abilities, ...(overrides.data && typeof overrides.data === 'object' ? overrides.data : {}) },
     });
+  }
+
+  /**
+   * Copies into the campaign every entry of a pack that characters can take levels in: its classes,
+   * subclasses, species and backgrounds. Sheets the campaign already has by name are left alone.
+   */
+  async addPaths(ctx: Ctx, packId: string): Promise<{ added: string[] }> {
+    if (ctx.role !== 'gm') throw new HttpError(403, 'Only the game master can do this');
+    const rows = await this.db.all<{ id: string; name: string; data: string }>('SELECT id, name, data FROM pack_entries WHERE pack_id = ? AND data LIKE ? ORDER BY kind, name', [str(packId, 'pack id', 40), '%"path":{%']);
+    if (!rows.length) throw new HttpError(404, 'That pack has nothing to take levels in');
+    const have = new Set((await this.engine.listEntities(ctx)).map((e) => e.name.toLowerCase()));
+    const added: string[] = [];
+    for (const row of rows) {
+      if (have.has(row.name.toLowerCase())) continue;
+      added.push((await this.addToCampaign(ctx, row.id, { visibility: 'party' })).name);
+    }
+    return { added };
   }
 
   /** Installs a pack file, replacing any installed pack with the same slug. */

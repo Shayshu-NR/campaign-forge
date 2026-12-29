@@ -5,6 +5,7 @@ import type { NowPlaying, Track } from './audio.js';
 import type { CombatRules } from './damage.js';
 import type { Calendar } from './calendar.js';
 import type { Template } from './template.js';
+import type { Progression } from './progress.js';
 /** Shared domain types. Everything here is game-system agnostic: sheets are free-form data. */
 
 export type Role = 'gm' | 'player' | 'spectator';
@@ -34,6 +35,8 @@ export interface Campaign {
   calendar: Calendar;
   /** Which sheet fields are hit points. */
   combatRules: CombatRules;
+  /** How levels are earned, and which coins exist. */
+  progression: Progression;
   /** Game time, in minutes since the start of year 1 of the calendar. */
   time: number;
   /** The music or ambience playing for everyone at the table. */

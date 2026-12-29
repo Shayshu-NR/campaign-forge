@@ -132,6 +132,10 @@ export interface Ability {
   uses: number;
   /** For an ability that comes back by itself: at the start of each of the sheet's turns a d6 is rolled, and this or higher restores it. 0 means it does not. */
   recharge: number;
+  /** The name of a pool on the sheet that each use spends from, such as "Spell slots (1st)". Empty for none. */
+  resource: string;
+  /** How much of the pool one use spends. */
+  cost: number;
 }
 /** The sheet field that counts how often each limited ability has been used: `{ "Fire Breath": 1 }`. */
 export const USES_FIELD = 'uses_spent';
@@ -162,5 +166,6 @@ export function abilitiesOf(data: Record<string, unknown> | undefined): Ability[
       saveHalf: a.saveHalf !== false,
       magical: !!a.magical,
       times: whole(a.times, 1, 6, 1), uses: whole(a.uses, 0, 99, 0), recharge: whole(a.recharge, 2, 6, 0),
+      resource: text(a.resource, 60).trim(), cost: whole(a.cost, 1, 99, 1),
     }));
 }

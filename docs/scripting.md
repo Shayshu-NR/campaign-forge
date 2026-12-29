@@ -308,6 +308,67 @@ The page shows a Roll button over it. `tables.roll('Road Encounters')` does the 
 script and returns `{ total, text }`; a second argument picks the page's second or third table.
 A page only the game master can see rolls in secret.
 
+### Paths and levels
+
+A path is a sheet (a class, a species, a background, anything) whose `data.path` says what each
+level gives. The sheet's page shows it as a table and edits it as JSON:
+
+```json
+{
+  "group": "Class",
+  "counts": true,
+  "follows": "",
+  "levels": [
+    { "level": 1, "grants": [
+      { "type": "field", "fields": "hp_max, hp", "op": "add", "value": "10 + floor((@con - 10) / 2)", "label": "Hit points" },
+      { "type": "resource", "name": "Second Wind", "max": "1", "per": "short" },
+      { "type": "ability", "ability": { "name": "Second Wind", "roll": "1d10 + @level", "effect": "heal", "resource": "Second Wind" } },
+      { "type": "choice", "name": "Fighting style", "pick": 1, "options": [
+        { "name": "Defence", "text": "+1 armour", "grants": [{ "type": "field", "fields": "ac", "value": "1" }] },
+        { "name": "Archery", "grants": [{ "type": "feature", "name": "Archery", "text": "+2 to hit with bows." }] }
+      ] }
+    ] },
+    { "level": 3, "grants": [{ "type": "choice", "name": "Subclass", "pick": 1, "options": [{ "name": "Champion", "grants": [{ "type": "path", "name": "Champion" }] }] }] }
+  ]
+}
+```
+
+| Grant | Gives |
+|---|---|
+| `field` | Changes number fields. `op` is `add` (default), `set` or `max`; `value` is a formula that may roll dice and use the sheet's numbers as `@name`, plus `@level` (of this path) and `@character_level` |
+| `text` | Sets a text field, or with `op: "append"` (default) adds to a comma-separated list |
+| `feature` | A named note under Features |
+| `ability` | A button on the sheet, with any of an ability's settings |
+| `resource` | A pool (`max` is a formula) that a `short` or `long` rest refills, or that `never` refills |
+| `path` | Starts another path at this level. A path with `follows` set keeps pace with the one it names, as a subclass does |
+| `choice` | `pick` of the `options`, each with its own grants; `repeat: true` lets one be taken more than once |
+
+`group` is how the character builder sorts paths (one of each), and `counts: false` marks a path
+whose levels do not add to the character's level. An ability with `resource` set spends `cost`
+(default 1) from that pool each use and is refused when the pool is short.
+
+```ts
+entities.plan(id, 'Fighter');                      // what the next level gives, and choices still open
+entities.levelUp(id, 'Fighter', { picks: { 'Fighter@1/Fighting style': ['Defence'] }, dice: 'roll' });
+entities.rest(id, 'short');
+party.rest('long');  party.xp(300);  party.milestone();  party.progression();
+on('entity.leveled', (e) => chat.send(`${e.payload.entity.name} is now level ${e.payload.characterLevel}`));
+```
+
+### Quests and treasure
+
+```ts
+quests.list();                                     // the quest sheets: status and objectives are in each one's data
+quests.objective('Clear the mill', 'Find the miller', true);
+quests.complete('Clear the mill');                 // pays its experience and coins; fail() and reopen() too
+party.loot({ coins: { gp: 40 }, items: ['Silver key'] });
+party.split();  party.give('Silver key', characterId);  party.treasury();
+on('quest.completed', (e) => audio.effect('Fanfare'));
+```
+
+Scripts hear `quest.updated`, `quest.completed`, `quest.failed`, `quest.reopened`, `xp.awarded`,
+`entity.leveled`, `entity.rested`, `treasury.changed` and `treasury.split`.
+
 ### Maps seen from an angle
 
 A map with `view: "iso"` is still a square grid: `x` and `y`, distances, walls, areas and sight

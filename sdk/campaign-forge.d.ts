@@ -499,6 +499,16 @@ declare const entities: {
   remove(id: string): void;
   /** Uses one of the sheet's abilities, as if its button had been clicked. Raises `ability.used`. */
   use(id: string, ability: string, options?: { target?: { x: number; y: number }; tokenId?: string }): AbilityUse;
+  /** What the next level of a path would give a sheet, and which choices are still open. Changes nothing. */
+  plan(id: string, path: string, picks?: Record<string, string[]>): LevelPlan;
+  /**
+   * Takes the next level of a path: a class, a species, anything with a `path` on its sheet.
+   * `picks` answers the plan's choices by their id. Dice in what the level gives are averaged
+   * unless `dice` says 'roll' or 'max'.
+   */
+  levelUp(id: string, path: string, options?: { picks?: Record<string, string[]>; dice?: 'roll' | 'average' | 'max' }): { entity: Entity; path: string; level: number; characterLevel: number; gained: string[] };
+  /** Rests one sheet: pools come back, and after a long rest so do limited uses and (if the campaign says so) hit points. */
+  rest(id: string, kind?: 'short' | 'long'): void;
 };
 
 interface CompendiumEntry { id: string; packId: string; kind: string; name: string; summary: string; data?: Record<string, Json> }
@@ -566,6 +576,50 @@ declare const tokens: {
  * "Skeleton #2" and so on, with its own hit points. Game master scripts only.
  */
 /** Tables written in a sheet's notes whose first column is headed by a die, such as "d6". */
+interface LevelPlan {
+  path: string;
+  level: number;
+  grants: { from: string; grant: Record<string, unknown> }[];
+  choices: { id: string; name: string; pick: number; repeat: boolean; options: { name: string; text: string }[]; from: string }[];
+  /** Ids of the choices that still need picks. */
+  open: string[];
+}
+interface Progression {
+  mode: 'xp' | 'milestone';
+  /** Experience needed to be each level, from level 1. */
+  thresholds: number[];
+  partyLevel: number;
+  coins: string[];
+  scores: { fields: string[]; array: number[]; roll: string };
+  longRestHeals: boolean;
+}
+/** Quests are sheets of kind "quest". Their data holds `status`, `objectives`, `giver`, `xp`, `coins` and `reward`. */
+declare const quests: {
+  list(): Entity[];
+  /** Ticks an objective, named by its text or its place in the list from 0. Pass false to untick it. */
+  objective(quest: string, objective: string | number, done?: boolean): void;
+  /** Finishes a quest and pays its experience to the party and its coins into the treasury, unless `reward` is false. */
+  complete(quest: string, options?: { reward?: boolean }): void;
+  fail(quest: string): void;
+  reopen(quest: string): void;
+};
+declare const party: {
+  /** A rest for every character the players play. */
+  rest(kind?: 'short' | 'long'): void;
+  /** Experience for the party, shared out evenly unless `split` is false. `to` names other sheets to give it to. */
+  xp(amount: number, options?: { split?: boolean; to?: string[]; reason?: string }): { each: number; recipients: { id: string; name: string; xp: number; canLevel: boolean }[] };
+  /** For milestone play: sets the level the party has reached, or raises it by one. */
+  milestone(level?: number): Progression;
+  progression(): Progression;
+  /** The sheet that holds what the party owns together: coin fields, and `loot` as `[{ name, qty, note }]`. */
+  treasury(): Entity;
+  /** Adds coins and things to the treasury: `{ coins: { gp: 50 }, items: ['Silver key'] }`. Negative coins are spent. */
+  loot(loot: { coins?: Record<string, number>; items?: (string | { name: string; qty?: number; note?: string })[]; note?: string }): Entity;
+  /** Shares the treasury's coins evenly between the party's characters. */
+  split(): { each: Record<string, number>; left: Record<string, number> };
+  /** Hands one thing from the treasury to a sheet. */
+  give(item: string, to: string): Entity;
+};
 declare const tables: {
   /** Rolls on a sheet's table (the first unless `index` says otherwise), logs the result, and returns the row it landed on. */
   roll(sheet: string, index?: number): { total: number; text: string };

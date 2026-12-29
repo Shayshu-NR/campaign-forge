@@ -325,6 +325,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE maps ADD COLUMN grid_shown INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE maps ADD COLUMN view TEXT NOT NULL DEFAULT 'flat';
   `,
+  // 16: how levels are earned, and which coins exist
+  `
+  ALTER TABLE campaigns ADD COLUMN progression TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

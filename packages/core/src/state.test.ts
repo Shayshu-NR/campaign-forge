@@ -1,3 +1,4 @@
+import { DEFAULT_PROGRESSION } from './progress.js';
 import { SILENCE } from './audio.js';
 import { DEFAULT_CALENDAR } from './calendar.js';
 import { describe, expect, it } from 'vitest';
@@ -5,7 +6,7 @@ import { applyEvent } from './state.js';
 import { EMPTY_COMBAT, tokenVisibleToPlayers, type GameEvent, type GridMap, type Snapshot, type Token } from './types.js';
 
 const base: Snapshot = {
-  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' }, time: 0, audio: SILENCE },
+  campaign: { id: 'c', name: 'Test', description: '', system: '', activeMapId: null, calendar: DEFAULT_CALENDAR, progression: DEFAULT_PROGRESSION, combatRules: { hp: 'hp', hpMax: 'hp_max', tempHp: 'temp_hp', armor: 'ac', initiative: 'initiative' }, time: 0, audio: SILENCE },
   role: 'player',
   me: { id: 'u', username: 'u' },
   members: [],
@@ -30,6 +31,13 @@ const map = (over: Partial<GridMap> = {}): GridMap => ({
 });
 
 describe('applyEvent', () => {
+  it('keeps a sheet whole when an event only names it', () => {
+    const sheet = { id: 'e1', kind: 'character', name: 'Vex', data: { level: 2 }, body: '', visibility: 'party', ownerId: null };
+    let s = applyEvent(base, ev(1, 'entity.created', { entity: sheet }));
+    s = applyEvent(s, ev(2, 'entity.leveled', { entity: { id: 'e1', name: 'Vex', kind: 'character', ownerId: null }, level: 2 }));
+    expect(s.entities).toEqual([sheet]);
+  });
+
   it('upserts and removes tokens', () => {
     let s = applyEvent(base, ev(1, 'token.created', { token: token() }));
     s = applyEvent(s, ev(2, 'token.moved', { token: token({ x: 4 }) }));

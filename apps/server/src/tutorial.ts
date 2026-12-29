@@ -142,6 +142,7 @@ This campaign is a tutorial. Everything in it is ordinary campaign content, so y
 | [[Sound]] | Music, ambience and sound effects |
 | [[Scripts]] | Automating the game in TypeScript |
 | [[Combat]] | Initiative, damage and healing, items that change damage |
+| [[Quests, levels and treasure]] | The quest log, levelling up, pools that rest back, shared loot |
 | [[The compendium]] | Ready-made monsters, spells, items and rules |
 | [[Sessions and time]] | Scheduling, recaps, the calendar, replay |
 | [[People and settings]] | Inviting players, roles, themes, API keys, files |
@@ -396,6 +397,38 @@ Your account page has light, dark and medieval themes, and you can upload your o
 - An **API key** lets a program act as you. The HTTP API is described in \`docs/api.md\`.
 - The command line tool pulls a campaign into a folder of files and pushes your edits back, so a campaign can be kept in Git. See \`docs/cli.md\`.
 `),
+  page('Quests, levels and treasure', `
+# Quests, levels and treasure
+
+## The quest log
+
+**Quests** in the top bar lists what the party is doing. A quest is a sheet of kind "quest", so it has notes, can be linked with double brackets, and can be hidden until the party hears of it. This campaign has one: [[Finish the tour]].
+
+- The game master adds objectives and ticks them off. Everyone sees the bar fill.
+- A quest can promise experience, coins and anything else. **Complete and pay out** shares the experience between the players' characters and puts the coins in the treasury.
+- The open quests also show beside the map.
+
+## Levels
+
+A character takes levels in **paths**. A path is a sheet that lists what each level gives: [[Mage]] is one. Open it to see its table, and **Edit the path** to see how it is written.
+
+- **Make a character** on the Sheets page walks through choosing paths, setting scores and making the choices the paths offer.
+- **Level up** on a character's sheet shows what the next level gives before you take it. It appears when the campaign allows another level.
+- Under Settings, *Levels and coins*, the game master chooses whether levels come at milestones or from experience. This campaign uses milestones: on the Quests page, "The party reaches level 4" lets [[Pip]] level up.
+- The same section copies the classes, species and backgrounds of a rules pack into the campaign.
+
+## Pools and rests
+
+[[Pip]] has a pool called *Second wind*. An ability can be set to spend from a pool, and stops working when the pool is empty. A short or long rest brings pools back, each at the rest it names. A long rest also restores hit points.
+
+## Treasure
+
+The **Party treasury** on the Quests page holds shared coins and finds. Anyone playing can add to it, share the coins out evenly, or hand a find to a character.
+
+## From a script
+
+Scripts can do all of it: \`quests.objective('Finish the tour', 'Walk the hall', true)\`, \`party.xp(300)\`, \`party.loot({ coins: { gp: 20 }, items: ['Brass key'] })\`, \`entities.levelUp(id, 'Mage')\`. They also hear \`quest.completed\`, \`entity.leveled\` and \`entity.rested\`.
+`),
 ];
 
 const CHARACTER_FIELDS = [
@@ -410,12 +443,40 @@ const CHARACTER_FIELDS = [
 
 const SHEETS = [
   {
+    id: 'mage', kind: 'class', name: 'Mage', visibility: 'party', gmData: {},
+    data: { path: { group: 'Calling', counts: true, follows: '', levels: [
+      { level: 1, grants: [{ type: 'field', fields: 'hp_max, hp', op: 'add', value: '8', label: 'Hit points' }, { type: 'text', field: 'role', op: 'set', value: 'Mage' }, { type: 'feature', name: 'Spark', text: 'You can light a candle by looking at it.' }, { type: 'resource', name: 'Second wind', max: '1', per: 'short' }] },
+      { level: 2, grants: [{ type: 'field', fields: 'hp_max, hp', op: 'add', value: '1d8', label: 'Hit points' }, { type: 'feature', name: 'Bookish', text: 'You read twice as fast as anyone you know.' }] },
+      { level: 3, grants: [{ type: 'field', fields: 'hp_max, hp', op: 'add', value: '1d8', label: 'Hit points' }, { type: 'resource', name: 'Second wind', max: '2', per: 'short' }] },
+      { level: 4, grants: [{ type: 'field', fields: 'hp_max, hp', op: 'add', value: '1d8', label: 'Hit points' }, { type: 'choice', name: 'A new trick', pick: 1, repeat: false, options: [
+        { name: 'Frost', text: 'Cold instead of fire.', grants: [{ type: 'ability', ability: { name: 'Frost bolt', description: 'Whatever stands there takes the roll as cold damage.', target: 'cell', animation: '', roll: '2d6', effect: 'damage', damageType: 'cold' } }] },
+        { name: 'Sturdy', text: 'Four more hit points.', grants: [{ type: 'field', fields: 'hp_max, hp', op: 'add', value: '4', label: 'Hit points' }] },
+      ] }] },
+    ] } },
+    body: 'A **path**: what a mage gains level by level. [[Pip]] is three levels along it.\n\nThe table above is read from the path, and "Edit the path" shows how it is written. [[Quests, levels and treasure]] explains the rest.',
+  },
+  {
+    id: 'quest-tour', kind: 'quest', name: 'Finish the tour', visibility: 'party', gmData: {},
+    data: { status: 'open', giver: 'Pip', xp: 0, coins: { gp: 10 }, reward: 'The run of the hall', objectives: [
+      { text: 'Walk the hall', done: false, optional: false }, { text: 'Read the guide', done: false, optional: false }, { text: 'Break something on purpose', done: false, optional: true },
+    ] },
+    body: 'A quest is a sheet like any other. See it in the log under **Quests**, and read [[Quests, levels and treasure]] for what the buttons there do.',
+  },
+  {
+    id: 'treasury', kind: 'treasury', name: 'Party treasury', visibility: 'party', gmData: {},
+    data: { gp: 12, sp: 30, loot: [{ name: 'Brass key', qty: 1, note: 'Found under the training dummy' }] },
+    body: 'What the party holds in common. It is kept on the **Quests** page.',
+  },
+  {
     id: 'pip', kind: 'character', name: 'Pip', visibility: 'party', gmData: { secret: 'Afraid of geese.' },
     data: {
-      level: 3, role: 'Mage', hp: 18, hp_max: 24, gear: '- A battered staff\n- **Three** fire bolt scrolls\n- A map of the hall',
+      level: 3, role: 'Mage', hp: 18, hp_max: 24, gp: 5,
+      paths: [{ name: 'Mage', level: 3 }],
+      resources: [{ name: 'Second wind', max: 2, spent: 0, per: 'short' }],
+      features: [{ name: 'Spark', text: 'You can light a candle by looking at it.', source: 'Mage 1' }, { name: 'Bookish', text: 'You read twice as fast as anyone you know.', source: 'Mage 2' }], gear: '- A battered staff\n- **Three** fire bolt scrolls\n- A map of the hall',
       abilities: [
         { name: 'Fire bolt', description: 'Pick a place on the map. Whatever stands there takes the roll as fire damage.', target: 'cell', animation: 'Fireball', roll: '2d6', effect: 'damage', damageType: 'fire' },
-        { name: 'Second wind', description: 'Catch your breath and heal.', target: 'none', animation: '', roll: '1d8 + 2', effect: 'heal', damageType: '' },
+        { name: 'Second wind', description: 'Catch your breath and heal. Spends from the pool of the same name, which a short rest refills.', target: 'none', animation: '', roll: '1d8 + 2', effect: 'heal', damageType: '', resource: 'Second wind', cost: 1 },
       ],
     },
     body: 'Pip is the tutorial\'s hero, here to be dragged around [[The training hall]].\n\nThe buttons under **Abilities** are explained in [[Abilities and animations]]. The fields above come from the "character" template: see [[Sheets and templates]].',
@@ -530,6 +591,8 @@ export function tutorialCampaign() {
       name: 'Tutorial: the training hall', system: 'Any',
       description: 'A guided tour of Campaign Forge. Open the Table and drag Pip onto square 1, or read "Start here" in Sheets.',
       activeMapId: 'hall',
+      // Pip is level 3, so the next milestone lets Pip level up.
+      progression: { mode: 'milestone', partyLevel: 3, scores: { fields: '', array: '', roll: '' } },
     },
     sessions: [{
       title: 'Session zero: learn the table', scheduledAt: null, status: 'planned',

@@ -79,6 +79,38 @@ the map on the table to the target.
 `PATCH` on a sheet merges `data` and `gmData` key by key; a `null` value removes the key.
 Formula fields are worked out by the server after every change and stored in `data`.
 
+### Characters, levels and rests
+
+A **path** is a sheet whose `data.path` lists what each level gives (see [scripting.md](scripting.md#paths-and-levels)
+for the format). A character's `data.paths` records the levels it has taken.
+
+| Method and path | Does | Who |
+|---|---|---|
+| `POST /campaigns/:cid/characters` | Make a character from paths: `{ name, data?, paths: [{ path, picks? }], dice? }`. Fails, creating nothing, if a choice is unanswered | Member; players own what they make |
+| `POST /campaigns/:cid/entities/:id/level/plan` | What the next level of `{ path, picks? }` would give, and the choices still `open`. Changes nothing | Member |
+| `POST /campaigns/:cid/entities/:id/level` | Take that level: `{ path, picks?, dice? }` with `dice` `average`, `roll` or (GM) `max` | Owner when the campaign allows another level; GM always |
+| `POST /campaigns/:cid/rest` | `{ kind: 'short' or 'long', entityId? }`. Without a sheet, the whole party rests | Owner for one sheet; GM for the party |
+| `POST /campaigns/:cid/xp` | `{ amount, split?, to? }`: experience for the party's characters, shared out or each | GM |
+| `POST /campaigns/:cid/milestone` | Raise the party's level by one, or to `{ level }` | GM |
+| `POST /campaigns/:cid/compendium/packs/:packId/paths` | Copy a pack's classes, species and backgrounds into the campaign | GM |
+
+`picks` maps a choice's id (`Fighter@1/Skills`, as the plan lists them) to the names chosen.
+`PATCH /campaigns/:cid` accepts `progression`: `{ mode: 'milestone' or 'xp', thresholds, partyLevel, coins, longRestHeals, scores: { fields, array, roll } }`.
+
+### Quests and treasure
+
+A quest is a sheet of kind `quest` with `data.status` (`open`, `done`, `failed`), `objectives`
+(`[{ text, done, optional }]`), `giver`, `xp`, `coins` and `reward`. Create and edit one like any sheet.
+
+| Method and path | Does | Who |
+|---|---|---|
+| `POST /campaigns/:cid/quests/:id/objective` | `{ index or text, done }` | GM |
+| `POST /campaigns/:cid/quests/:id/status` | `{ status, reward? }`. Completing pays the experience to the party and the coins to the treasury unless `reward` is false | GM |
+| `GET /campaigns/:cid/treasury` | The party's treasury sheet, made on first use | Member |
+| `POST /campaigns/:cid/treasury/loot` | `{ coins?: { gp: 20 }, items?: ['Brass key'], note? }`. Negative coins spend | GM or player |
+| `POST /campaigns/:cid/treasury/split` | Share the coins evenly between the players' characters | GM or player |
+| `POST /campaigns/:cid/treasury/give` | `{ item, to }`: hand a find to a sheet | GM or player |
+
 ### Maps, tokens and images
 
 | Method and path | Does | Who |

@@ -541,3 +541,47 @@ td .note-picture img { max-width: 160px; }
 .abilities .edge { align-items: center; gap: 8px; }
 .area-link text { text-decoration: underline; cursor: pointer; }
 .area-name text { pointer-events: all; }
+
+/* Levels, pools and quests */
+.growth { border: 1px solid var(--rule); border-radius: 8px; padding: 14px; background: color-mix(in srgb, var(--accent) 4%, var(--sheet)); }
+.pools, .features, .objectives, .loot, .party-progress, .quest-brief, .gains, .choice-options, .quest-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pools li, .loot li, .party-progress li, .objectives li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pool-count { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.pip { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--accent); }
+.pip.on { background: var(--accent); }
+.pool-count > span:last-child { margin-left: 5px; }
+.features details { border-bottom: 1px solid var(--rule); padding: 4px 0; }
+.features summary { cursor: pointer; font-weight: 600; }
+.features details p { margin: 6px 0 4px; white-space: pre-wrap; }
+.gains li { padding-left: 14px; position: relative; }
+.gains li::before { content: ''; position: absolute; left: 0; top: 0.6em; width: 6px; height: 6px; background: var(--highlight); transform: rotate(45deg); }
+.choice { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; }
+.choice legend { font-weight: 600; padding: 0 6px; }
+.choice-options { max-height: 260px; overflow: auto; }
+.builder .typed { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.builder .typed .row { grid-column: 1 / -1; }
+label.inline { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
+textarea.code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 0.85em; tab-size: 2; }
+.quests-page { flex: 1; min-height: 0; display: flex; background: var(--sheet); }
+.quests-main { flex: 1; overflow: auto; padding: 26px; gap: 26px; }
+.quests-main > section, .quests-main > form { max-width: 760px; }
+.quests-side { flex: 0 0 360px; overflow: auto; border-left: 1px solid var(--rule); padding: 18px; gap: 18px; background: var(--paper); }
+.quests-side .panel { border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); padding: 14px; }
+.quest-list { gap: 14px; }
+.quest { border: 1px solid var(--rule); border-left: 4px solid var(--highlight); border-radius: 8px; padding: 14px; display: grid; gap: 8px; background: var(--sheet); }
+.quest-done { border-left-color: var(--success); }
+.quest-failed { border-left-color: var(--danger); }
+.quest h3 { font-size: 1.05rem; }
+.quest h3 a { color: inherit; text-decoration: none; }
+.quest h3 a:hover { text-decoration: underline; }
+.objectives .done { text-decoration: line-through; color: var(--ink-soft); }
+.treasury-coins { font-family: var(--display); font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.quests-panel .quest-brief li { display: grid; }
+.quest-next { color: var(--ink-soft); font-size: 0.9em; }
+@media (max-width: 900px) {
+  .quests-page { flex-direction: column; overflow: auto; }
+  .quests-main, .quests-side { overflow: visible; flex: none; }
+  .quests-side { border-left: 0; border-top: 1px solid var(--rule); }
+}
+.treasury-add { flex-wrap: wrap; }
+.treasury-add input { flex: 1 1 130px; min-width: 0; }

@@ -186,6 +186,19 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.patch('/api/campaigns/:cid/entities/:id', inCampaign((ctx, req) => engine.updateEntity(ctx, p(req).id, body(req))));
   app.post('/api/campaigns/:cid/damage', inCampaign((ctx, req) => engine.dealDamage(ctx, body(req))));
   app.post('/api/campaigns/:cid/entities/:id/use', inCampaign((ctx, req) => engine.useAbility(ctx, p(req).id, body(req))));
+  // levels, rests, experience, quests and the treasury
+  app.post('/api/campaigns/:cid/characters', inCampaign((ctx, req) => engine.progress.createCharacter(ctx, body(req))));
+  app.post('/api/campaigns/:cid/entities/:id/level/plan', inCampaign((ctx, req) => engine.progress.plan(ctx, p(req).id, body(req))));
+  app.post('/api/campaigns/:cid/entities/:id/level', inCampaign((ctx, req) => engine.progress.levelUp(ctx, p(req).id, body(req))));
+  app.post('/api/campaigns/:cid/rest', inCampaign((ctx, req) => engine.progress.rest(ctx, body(req))));
+  app.post('/api/campaigns/:cid/xp', inCampaign((ctx, req) => engine.progress.awardXp(ctx, body(req))));
+  app.post('/api/campaigns/:cid/milestone', inCampaign((ctx, req) => engine.progress.milestone(ctx, body(req))));
+  app.post('/api/campaigns/:cid/quests/:id/objective', inCampaign((ctx, req) => engine.progress.objective(ctx, p(req).id, body(req))));
+  app.post('/api/campaigns/:cid/quests/:id/status', inCampaign((ctx, req) => engine.progress.questStatus(ctx, p(req).id, body(req))));
+  app.get('/api/campaigns/:cid/treasury', inCampaign((ctx) => engine.progress.treasury(ctx)));
+  app.post('/api/campaigns/:cid/treasury/loot', inCampaign((ctx, req) => engine.progress.loot(ctx, body(req))));
+  app.post('/api/campaigns/:cid/treasury/split', inCampaign((ctx) => engine.progress.split(ctx)));
+  app.post('/api/campaigns/:cid/treasury/give', inCampaign((ctx, req) => engine.progress.give(ctx, body(req))));
   app.delete('/api/campaigns/:cid/entities/:id', done((ctx, req) => engine.deleteEntity(ctx, p(req).id)));
 
   // ---- sheet templates --------------------------------------------------------------------
@@ -202,6 +215,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.get('/api/packs/entries/:id', async (req) => (await user(req), compendium.entry(p(req).id)));
   app.post('/api/packs', { bodyLimit: MAX_PACK_BYTES }, async (req) => (requireAdmin(await user(req)), compendium.install(req.body)));
   app.delete('/api/packs/:id', async (req) => (requireAdmin(await user(req)), await compendium.remove(p(req).id), OK));
+  app.post('/api/campaigns/:cid/compendium/packs/:packId/paths', inCampaign((ctx, req) => compendium.addPaths(ctx, p(req).packId)));
   app.post('/api/campaigns/:cid/compendium/:entryId', inCampaign((ctx, req) => compendium.addToCampaign(ctx, p(req).entryId, body(req))));
 
   // ---- maps and tokens --------------------------------------------------------------------

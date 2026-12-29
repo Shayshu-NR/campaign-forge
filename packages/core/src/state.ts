@@ -29,7 +29,8 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
     if (p.removed || event.type === 'entity.deleted') next.entities = without(next.entities, p.id);
     // A deleted sheet leaves its tokens on the map, no longer linked.
     if (event.type === 'entity.deleted') next.tokens = next.tokens.map((t) => (t.entityId === p.id ? { ...t, entityId: null } : t));
-    else if (p.entity) next.entities = upsert(next.entities, p.entity as Entity);
+    // Events about a sheet (it levelled, it rested) name it without carrying it: only a whole sheet replaces the copy held.
+    else if (p.entity && typeof p.entity.data === 'object') next.entities = upsert(next.entities, p.entity as Entity);
   } else if (domain === 'template') {
     if (event.type === 'template.deleted') next.templates = without(next.templates, p.id);
     else if (p.template) next.templates = upsert(next.templates, p.template as Template);

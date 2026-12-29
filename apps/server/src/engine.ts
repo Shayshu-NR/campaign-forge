@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, MAX_ENCOUNTER, rollTables, USES_FIELD, usesOf, usesSpent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, DEFAULT_PROGRESSION, parseProgression, resourcesOf, spendResource, MAX_ENCOUNTER, rollTables, USES_FIELD, usesOf, usesSpent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type Calendar, type CombatRules, type Hit, type HitNote, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
 import type { Db } from './db.js';
+import { Progress } from './progress.js';
 import { HttpError, int, newId, num, obj, oneOf, str } from './util.js';
 
 /** Who is acting, and with what authority. Every engine command takes one. */
@@ -155,7 +156,7 @@ const MAX_ANIMATIONS = 200;
 const MAX_CASCADE = 500;
 const HISTORY_KEEP = 100;
 const REPLAY_MAX_EVENTS = 5000;
-const CAMPAIGN_UNDO_COLUMNS = ['name', 'description', 'system', 'active_map_id', 'combat', 'calendar', 'game_time', 'combat_rules'] as const;
+const CAMPAIGN_UNDO_COLUMNS = ['name', 'description', 'system', 'active_map_id', 'combat', 'calendar', 'game_time', 'combat_rules', 'progression'] as const;
 type UndoTable = 'entities' | 'maps' | 'tokens' | 'templates' | 'campaigns';
 interface Change { table: UndoTable; id: string; before: Record<string, unknown> | null }
 interface Journal { changes: Change[]; label: string; actor: Actor | null; frozen: boolean }
@@ -255,7 +256,12 @@ export class Engine {
   /** What the command now running in a campaign has changed so far, so it can be undone. */
   private journals = new Map<string, Journal>();
 
-  constructor(readonly db: Db) {}
+  /** Levels, rests, experience, quests and the treasury. */
+  readonly progress: Progress;
+
+  constructor(readonly db: Db) {
+    this.progress = new Progress(this);
+  }
 
   // ---- membership and permissions -------------------------------------------------------
 
@@ -498,6 +504,7 @@ export class Engine {
       id: r.id, name: r.name, description: r.description, system: r.system, activeMapId: r.active_map_id,
       calendar: r.calendar ? JSON.parse(r.calendar) : DEFAULT_CALENDAR, time: Number(r.game_time),
       combatRules: { ...DEFAULT_COMBAT_RULES, ...(r.combat_rules ? JSON.parse(r.combat_rules) : {}) },
+      progression: { ...DEFAULT_PROGRESSION, ...(r.progression ? JSON.parse(r.progression) : {}) },
       audio: r.audio ? JSON.parse(r.audio) : SILENCE,
       ...(forGm ? { inviteCode: r.invite_code } : {}),
     };
@@ -540,12 +547,17 @@ export class Engine {
       activeMapId: patch.activeMapId === undefined ? before.active_map_id : patch.activeMapId,
       calendar: patch.calendar === undefined ? before.calendar : JSON.stringify(calendar(patch.calendar)),
       combatRules: patch.combatRules === undefined ? before.combat_rules : JSON.stringify(rules(patch.combatRules, { ...DEFAULT_COMBAT_RULES, ...(before.combat_rules ? JSON.parse(before.combat_rules) : {}) })),
+      progression: before.progression as string,
     };
+    if (patch.progression !== undefined) {
+      try { next.progression = JSON.stringify(parseProgression(patch.progression, { ...DEFAULT_PROGRESSION, ...(before.progression ? JSON.parse(before.progression) : {}) })); }
+      catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'Invalid progression'); }
+    }
     if (next.activeMapId !== null) await this.map(ctx, next.activeMapId);
     const old = before.active_map_id ? await this.map(ctx, before.active_map_id) : null;
     await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
-    await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ?, calendar = ?, combat_rules = ? WHERE id = ?',
-      [next.name, next.description, next.system, next.activeMapId, next.calendar, next.combatRules, ctx.campaignId]);
+    await this.db.run('UPDATE campaigns SET name = ?, description = ?, system = ?, active_map_id = ?, calendar = ?, combat_rules = ?, progression = ? WHERE id = ?',
+      [next.name, next.description, next.system, next.activeMapId, next.calendar, next.combatRules, next.progression, ctx.campaignId]);
     await this.emit(ctx, 'campaign.updated', { campaign: await this.campaign(ctx.campaignId, true) },
       vis({ campaign: await this.campaign(ctx.campaignId, false) }));
     if (next.activeMapId !== before.active_map_id) {
@@ -1804,6 +1816,14 @@ export class Engine {
     const limit = usesOf(ability);
     const spent = usesSpent(entity.data, ability.name);
     if (limit && spent >= limit) throw new HttpError(400, ability.recharge ? `${ability.name} has not recharged yet` : `${entity.name} has no uses of ${ability.name} left. A rest brings them back.`);
+    // An ability that draws on a pool, such as spell slots, needs enough left in it.
+    const pools = resourcesOf(entity.data);
+    const paid = ability.resource ? spendResource(pools, ability.resource, ability.cost) : null;
+    if (ability.resource && !paid) {
+      throw new HttpError(400, pools.some((r) => r.name.toLowerCase() === ability.resource.toLowerCase())
+        ? `${entity.name} has no ${ability.resource} left for ${ability.name}. A rest brings it back.`
+        : `${ability.name} draws on "${ability.resource}", which ${entity.name} does not have. Add it under Resources on the sheet.`);
+    }
 
     // Where it comes from: the sheet's token on the map on the table (or the one named).
     const activeId = await this.activeMapId(ctx.campaignId);
@@ -1881,6 +1901,7 @@ export class Engine {
     const first = await strike();
     const { rolled, worthRolling } = first;
     if (limit) await this.saveEntityData(ctx, entity.id, { [USES_FIELD]: { ...(typeof entity.data[USES_FIELD] === 'object' && entity.data[USES_FIELD] ? entity.data[USES_FIELD] as Record<string, number> : {}), [ability.name]: spent + 1 } });
+    if (paid) await this.saveEntityData(ctx, entity.id, { resources: paid });
     // A swing that missed everyone has already been told.
     if (!rolled && worthRolling) await this.emit(ctx, 'chat.message', { text: `${entity.name} uses ${ability.name}.` }, { audience: shared ? 'all' : 'gm' });
     const payload = {
@@ -2128,7 +2149,7 @@ export class Engine {
     const c = await this.campaign(ctx.campaignId, false);
     return {
       format: 'campaign-forge/v1',
-      campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId, calendar: c.calendar, time: c.time, combatRules: c.combatRules },
+      campaign: { name: c.name, description: c.description, system: c.system, activeMapId: c.activeMapId, calendar: c.calendar, time: c.time, combatRules: c.combatRules, progression: c.progression },
       sessions: (await this.listSessions(ctx)).map(({ title, scheduledAt, recap, gmNotes, status }) => ({ title, scheduledAt, recap, gmNotes, status })),
       templates: (await this.listTemplates(ctx)).map(({ kind, name, fields }) => ({ kind, name, fields })),
       animations: (await this.listAnimations(ctx)).map(({ name, steps, sound }) => ({ name, steps, sound })),
@@ -2154,6 +2175,7 @@ export class Engine {
     await prepare?.(ctx);
     if (file.campaign.calendar) await this.updateCampaign(ctx, { calendar: file.campaign.calendar });
     if (file.campaign.combatRules) await this.updateCampaign(ctx, { combatRules: file.campaign.combatRules });
+    if (file.campaign.progression) await this.updateCampaign(ctx, { progression: file.campaign.progression });
     if (file.campaign.time) await this.setTime(ctx, { time: file.campaign.time });
     for (const s of file.sessions ?? []) {
       const created = await this.createSession(ctx, s);

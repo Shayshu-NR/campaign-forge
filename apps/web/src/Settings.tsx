@@ -9,6 +9,7 @@ const ROLE_LABEL = { gm: 'Game master', player: 'Player', spectator: 'Spectator'
 import { TrackSettings } from './Sound';
 import { AnimationSettings } from './Animations';
 import { TileSettings } from './Terrain';
+import { PathPacks } from './Progress';
 
 /** Which sheet fields are hit points. The app does not assume a rule system, so the campaign says. */
 function CombatSettings({ snap, base }: PanelProps) {
@@ -41,6 +42,54 @@ function CombatSettings({ snap, base }: PanelProps) {
         <p className="muted">An ability with a "to hit" bonus rolls a d20 against the target's armour. Starting a fight can roll a d20 plus the initiative bonus for every sheet.</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row"><button className="primary" disabled={busy}>Save combat settings</button>{saved && <span className="ok" role="status">Saved</span>}</div>
+      </form>
+    </section>
+  );
+}
+
+/** How levels are earned and which coins exist. Like combat, the campaign says: the app assumes no rule system. */
+function ProgressionSettings({ snap, base }: PanelProps) {
+  const p = snap.campaign.progression;
+  const [mode, setMode] = useState(p.mode);
+  const [thresholds, setThresholds] = useState(p.thresholds.join(', '));
+  const [partyLevel, setPartyLevel] = useState(p.partyLevel);
+  const [coins, setCoins] = useState(p.coins.join(', '));
+  const [fields, setFields] = useState(p.scores.fields.join(', '));
+  const [array, setArray] = useState(p.scores.array.join(', '));
+  const [rollExpr, setRollExpr] = useState(p.scores.roll);
+  const [heals, setHeals] = useState(p.longRestHeals);
+  const [saved, setSaved] = useState(false);
+  const { error, busy, run } = useAction();
+  useEffect(() => setPartyLevel(p.partyLevel), [p.partyLevel]);
+  return (
+    <section>
+      <h2>Levels and coins</h2>
+      <p className="muted">
+        Characters take levels in paths: sheets such as classes that list what each level gives. Here you say when a level may be taken.
+        A sheet's level is its <code>level</code> field and its experience its <code>xp</code> field.
+      </p>
+      <PathPacks base={base} />
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); setSaved(false); run(() => api('PATCH', base, { progression: { mode, thresholds, partyLevel, coins, longRestHeals: heals, scores: { fields, array, roll: rollExpr } } })).then(setSaved); }}>
+        <label>Levels are earned
+          <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+            <option value="milestone">At milestones: when the game master says the party has reached a level</option>
+            <option value="xp">With experience: when a character's total reaches the next step</option>
+          </select>
+        </label>
+        {mode === 'milestone'
+          ? <label>The party is level<input className="narrow" type="number" min="1" max="100" value={partyLevel} onChange={(e) => setPartyLevel(Number(e.target.value))} /></label>
+          : <label>Experience needed to be each level, from level 1<textarea rows={3} value={thresholds} onChange={(e) => setThresholds(e.target.value)} /></label>}
+        <label>Coins, most valuable first<input value={coins} onChange={(e) => setCoins(e.target.value)} placeholder="gp, sp, cp" /></label>
+        <p className="muted">Each is a number field on sheets and in the party's treasury, so <code>gp</code> can be used in formulas and rolls.</p>
+        <label className="check"><input type="checkbox" checked={heals} onChange={(e) => setHeals(e.target.checked)} />A long rest brings hit points back to their maximum</label>
+        <h3>When a character is made</h3>
+        <div className="row">
+          <label className="grow">Score fields<input value={fields} onChange={(e) => setFields(e.target.value)} placeholder="None" /></label>
+          <label>Spread to assign<input value={array} onChange={(e) => setArray(e.target.value)} placeholder="None" /></label>
+          <label>Roll for each<input value={rollExpr} onChange={(e) => setRollExpr(e.target.value)} placeholder="None" /></label>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="row"><button className="primary" disabled={busy}>Save levels and coins</button>{saved && <span className="ok" role="status">Saved</span>}</div>
       </form>
     </section>
   );
@@ -158,6 +207,7 @@ export function Settings(props: PanelProps) {
         </ul>
       </section>
       {isGm && <CombatSettings {...props} />}
+      {isGm && <ProgressionSettings {...props} />}
       {snap.role === 'gm' && <CalendarSettings {...props} />}
       {snap.role === 'gm' && <Webhooks base={base} />}
       <section>

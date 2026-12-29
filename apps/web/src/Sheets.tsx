@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { usesOf, usesSpent, abilitiesOf, conditionsOf, itemsOf, MAX_ABILITIES, MAX_CONDITIONS, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
+import { resourcesOf, resourceLeft, usesOf, usesSpent, abilitiesOf, conditionsOf, itemsOf, MAX_ABILITIES, MAX_CONDITIONS, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
 import { setAim } from './Animations';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
 import { TemplateEditor } from './Templates';
 import { Backlinks, isProse, LongText, Notes } from './Notes';
+import { Growth, NewCharacter, PathEditor } from './Progress';
 
 type Row = [key: string, value: string];
 const toRows = (d: Data | undefined): Row[] => Object.entries(d ?? {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
@@ -94,8 +95,10 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly, en
 }
 
 /** Fields of a sheet that are edited in their own section. */
-const OWN_EDITOR = new Set(['abilities', 'items', 'conditions', 'uses_spent']);
-const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true, magical: false, times: 1, uses: 0, recharge: 0 };
+const OWN_EDITOR = new Set(['abilities', 'items', 'conditions', 'uses_spent', 'resources', 'features', 'paths', 'path', 'objectives', 'loot']);
+/** Features written as prose on an older sheet stay an ordinary field until a level-up turns them into a list. */
+const own = (key: string, value: unknown) => OWN_EDITOR.has(key) && !(key === 'features' && typeof value === 'string');
+const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true, magical: false, times: 1, uses: 0, recharge: 0, resource: '', cost: 1 };
 
 /** What a sheet can do: a button for each ability, and for whoever may edit the sheet, the list behind them. */
 function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; snap: PanelProps['snap']; base: string; canEdit: boolean; onAim?: () => void }) {
@@ -127,6 +130,7 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
           {abilities.map((a) => (
             <li key={a.name}>
               <button type="button" disabled={!canUse || busy || (usesOf(a) > 0 && usesSpent(entity.data, a.name) >= usesOf(a))} onClick={() => use(a)} title={a.target === 'cell' ? 'Then click the map where it should go' : undefined}>{a.name}</button>
+              {a.resource && (() => { const pool = resourcesOf(entity.data).find((p) => p.name.toLowerCase() === a.resource.toLowerCase()); return pool ? <span className="uses">{resourceLeft(pool)} of {pool.max} {pool.name}</span> : <span className="uses">needs {a.resource}</span>; })()}
               {usesOf(a) > 0 && <span className="uses">{Math.max(0, usesOf(a) - usesSpent(entity.data, a.name))} of {usesOf(a)} left</span>}
               <span className="muted">{[a.roll && `Rolls ${a.roll}`, a.target === 'cell' && 'aimed on the map', a.attack && `${/^[-+]/.test(a.attack) ? '' : '+'}${a.attack} to hit`, a.effect === 'damage' && `deals it as ${a.damageType ? `${a.damageType} ` : ''}damage`, a.save && `${a.save} save against ${a.saveDc} for ${a.saveHalf ? 'half' : 'none'}`, a.effect === 'heal' && 'heals that much', a.description].filter(Boolean).join('. ')}</span>
             </li>
@@ -184,6 +188,12 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
                 {r.effect === 'damage' && <label title="A creature that attacks twice strikes 2 times: each strike rolls to hit and for damage on its own">Strikes<input className="narrow" type="number" min="1" max="6" value={r.times} onChange={(e) => set(i, { times: Number(e.target.value) })} /></label>}
                 <label title="How often it can be used before a rest. 0 for as often as wanted.">Uses<input className="narrow" type="number" min="0" max="99" value={r.uses} onChange={(e) => set(i, { uses: Number(e.target.value) })} /></label>
                 <label title="A spent ability comes back when a d6 at the start of the turn shows this or higher. 0 for never.">Recharges on<input className="narrow" type="number" min="0" max="6" value={r.recharge} onChange={(e) => set(i, { recharge: Number(e.target.value) })} /></label>
+                <label title="A pool on this sheet that each use spends from, such as spell slots. Add pools under Resources.">Spends from
+                  <select value={r.resource} onChange={(e) => set(i, { resource: e.target.value })}>
+                    <option value="">Nothing</option>
+                    {[...new Set([...resourcesOf(entity.data).map((p) => p.name), ...(r.resource ? [r.resource] : [])])].map((n) => <option key={n}>{n}</option>)}
+                  </select>
+                </label>
                 <label className="grow">What it does<input value={r.description} maxLength={500} onChange={(e) => set(i, { description: e.target.value })} /></label>
                 <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remove ${r.name || `ability ${i + 1}`}`}>Remove</button>
               </div>
@@ -283,8 +293,8 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
   const typedKeys = new Set(template?.fields.map((f) => f.key));
   // Abilities and items have their own editors, so they stay out of the free-form fields.
   // Long text (a rule's description, say) is shown as a formatted document, not squeezed into a one-line field.
-  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && !OWN_EDITOR.has(k) && !isProse(v)));
-  const prose = (d: Data): Record<string, string> => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && !OWN_EDITOR.has(k) && isProse(v))) as Record<string, string>;
+  const extras = (d: Data): Data => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && !own(k, v) && !isProse(v)));
+  const prose = (d: Data): Record<string, string> => Object.fromEntries(Object.entries(d).filter(([k, v]) => !typedKeys.has(k) && !own(k, v) && isProse(v))) as Record<string, string>;
   const [long, setLong] = useState(prose(entity.data));
   const typed = (d: Data): Values => Object.fromEntries(Object.entries(d).filter(([k]) => typedKeys.has(k)));
   const [values, setValues] = useState<Values>(typed(entity.data));
@@ -330,6 +340,8 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
     <div className="sheet stack">
     {pageLike && notes}
     {pageLike && <hr />}
+    <Growth entity={entity} snap={snap} base={base} canEdit={canEdit} />
+    <PathEditor entity={entity} base={base} canEdit={canEdit} />
     <Abilities entity={entity} snap={snap} base={base} canEdit={canEdit} onAim={onAim} />
     {entity.kind !== 'item' && <Conditions entity={entity} base={base} canEdit={canEdit} />}
     {entity.kind !== 'item' && <Items entity={entity} snap={snap} base={base} canEdit={canEdit} />}
@@ -397,6 +409,7 @@ export function Sheets({ snap, base, sub }: PanelProps) {
   const selected = sub ?? null;
   const setSelected = (id: string | null) => (location.hash = `#/c/${snap.campaign.id}/sheets${id ? `/${id}` : ''}`);
   const [editingTemplates, setEditingTemplates] = useState(false);
+  const [building, setBuilding] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState('character');
   const { error, run } = useAction();
@@ -416,8 +429,10 @@ export function Sheets({ snap, base, sub }: PanelProps) {
               <button>Add sheet</button>
             </div>
             {error && <p className="error" role="alert">{error}</p>}
+            <button type="button" className="primary" onClick={() => setBuilding(true)}>Make a character</button>
           </form>
         )}
+        {building && <NewCharacter snap={snap} base={base} onClose={() => setBuilding(false)} onMade={(id) => { setBuilding(false); setSelected(id); }} />}
         {snap.role === 'gm' && (
           <button aria-pressed={editingTemplates} onClick={() => setEditingTemplates(!editingTemplates)}>
             {editingTemplates ? 'Back to sheets' : `Sheet templates (${snap.templates.length})`}

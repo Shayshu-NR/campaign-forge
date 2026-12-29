@@ -109,15 +109,16 @@ describe('compendium', () => {
   it('ships the 5e SRD and finds entries by name', async () => {
     const { player } = await table();
     const packs = (await player.call('GET', '/api/packs')).body;
-    expect(packs).toHaveLength(1);
+    expect(packs.map((p: any) => p.slug)).toEqual(['dnd5e-srd', 'dnd5e-srd-2024']);
     expect(packs[0]).toMatchObject({ slug: 'dnd5e-srd', license: 'CC-BY-4.0' });
+    expect(packs[1].attribution).toMatch(/System Reference Document 5.2.1/);
     expect(packs[0].attribution).toMatch(/System Reference Document 5.1/);
     expect(packs[0].kinds.find((k: any) => k.kind === 'monster').count).toBe(334);
     expect(packs[0].kinds.find((k: any) => k.kind === 'spell').count).toBe(319);
 
-    const hits = (await player.call('GET', '/api/packs/entries?q=gobl')).body;
+    const hits = (await player.call('GET', '/api/packs/entries?q=gobl&pack=dnd5e-srd')).body;
     expect(hits.map((h: any) => `${h.kind}:${h.name}`)).toEqual(['language:Goblin', 'monster:Goblin', 'monster:Hobgoblin']);
-    const monsters = (await player.call('GET', '/api/packs/entries?q=dragon&kind=monster&limit=500')).body;
+    const monsters = (await player.call('GET', '/api/packs/entries?q=dragon&kind=monster&limit=500&pack=dnd5e-srd')).body;
     expect(monsters.length).toBeGreaterThan(40);
     expect(monsters[0].name).toMatch(/^Dragon/); // names that start with the query come first
     expect((await player.call('GET', '/api/packs/entries?q=%25')).body).toEqual([]); // % is not a wildcard
@@ -173,7 +174,7 @@ describe('compendium', () => {
     // Installing the same slug again replaces the pack instead of doubling it.
     await gm.call('POST', '/api/packs', { ...pack, version: '2' });
     const packs = (await gm.call('GET', '/api/packs')).body;
-    expect(packs.map((x: any) => `${x.slug} ${x.version}`)).toEqual(['dnd5e-srd 5.1-1', 'homebrew 2']);
+    expect(packs.map((x: any) => `${x.slug} ${x.version}`)).toEqual(['dnd5e-srd 5.1-2', 'dnd5e-srd-2024 5.2.1-1', 'homebrew 2']);
     expect((await gm.call('GET', '/api/packs/entries?q=gloom')).body).toHaveLength(1);
     const home = packs.find((x: any) => x.slug === 'homebrew');
     expect((await player.call('DELETE', `/api/packs/${home.id}`)).status).toBe(403);

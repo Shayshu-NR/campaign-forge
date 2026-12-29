@@ -12,6 +12,7 @@ import { Sheets } from './Sheets';
 import { CombatPanel, LogPanel } from './Side';
 import { PartyPanel, SheetDrawer } from './Party';
 import { SoundControl } from './Sound';
+import { Quests, QuestsPanel } from './Progress';
 
 export interface PanelProps {
   snap: Snapshot;
@@ -26,6 +27,7 @@ export interface PanelProps {
 const TABS = [
   { id: 'table', label: 'Table', roles: ['gm', 'player', 'spectator'] },
   { id: 'sheets', label: 'Sheets', roles: ['gm', 'player', 'spectator'] },
+  { id: 'quests', label: 'Quests', roles: ['gm', 'player', 'spectator'] },
   { id: 'sessions', label: 'Sessions', roles: ['gm', 'player', 'spectator'] },
   { id: 'compendium', label: 'Compendium', roles: ['gm', 'player', 'spectator'] },
   { id: 'scripts', label: 'Scripts', roles: ['gm', 'player'] },
@@ -67,12 +69,14 @@ export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string;
           <SheetDrawer {...props} sheetId={openSheet} onClose={() => setOpenSheet(null)} />
           <aside className="side">
             <PartyPanel {...props} openSheet={openSheet} onOpenSheet={setOpenSheet} />
+            <QuestsPanel {...props} />
             <CombatPanel {...props} />
             <LogPanel {...props} />
           </aside>
         </div>
       )}
       {current === 'sheets' && <Sheets {...props} />}
+      {current === 'quests' && <Quests {...props} />}
       {current === 'sessions' && <Sessions {...props} />}
       {current === 'compendium' && <CompendiumTab {...props} />}
       {current === 'replay' && <Replay {...props} />}

@@ -84,6 +84,9 @@ const PRELUDE = `
       update: (id, patch) => call('entities.update', { id, patch }),
       remove: (id) => call('entities.remove', { id }),
       use: (id, ability, options) => call('entities.use', { id, ability, options }),
+      plan: (id, path, picks) => call('entities.plan', { id, path, picks }),
+      levelUp: (id, path, options) => call('entities.levelUp', { id, path, options }),
+      rest: (id, kind) => call('entities.rest', { id, kind: kind || 'long' }),
     },
     tiles: { list: () => call('tiles.list') },
     animations: {
@@ -149,6 +152,23 @@ const PRELUDE = `
     sessions: {
       list: () => call('sessions.list'),
       current: () => call('sessions.list').find((s) => s.status === 'running') || null,
+    },
+    quests: {
+      list: () => call('quests.list'),
+      objective: (quest, objective, done) => call('quests.objective', { quest, objective, done: done !== false }),
+      complete: (quest, options) => call('quests.status', { quest, status: 'done', reward: !(options && options.reward === false) }),
+      fail: (quest) => call('quests.status', { quest, status: 'failed' }),
+      reopen: (quest) => call('quests.status', { quest, status: 'open' }),
+    },
+    party: {
+      rest: (kind) => call('party.rest', { kind: kind || 'long' }),
+      xp: (amount, options) => call('party.xp', { amount, options }),
+      milestone: (level) => call('party.milestone', { level }),
+      progression: () => call('party.progression'),
+      treasury: () => call('party.treasury'),
+      loot: (loot) => call('party.loot', loot),
+      split: () => call('party.split'),
+      give: (item, to) => call('party.give', { item, to }),
     },
     tables: { roll: (sheet, index) => call('tables.roll', { sheet, index }) },
     encounter: {

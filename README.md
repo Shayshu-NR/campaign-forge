@@ -3,6 +3,13 @@
 A self-hosted virtual tabletop and campaign manager for people who would rather script their
 game than click through it. It works with any game system: D&D, Pathfinder, or your own rules.
 
+- **Quests and treasure**: a quest log everyone can see, with objectives, rewards that pay
+  themselves out on completion, and a party treasury for shared coins and finds.
+- **Characters that level up**: a guided builder and a level-up dialog driven by *paths*, sheets
+  that say what each level gives (hit points, features, abilities, choices, subclasses). Pools such
+  as spell slots are spent by abilities and come back with a short or long rest. Levels come at
+  milestones or from experience. The D&D 5e classes, species and backgrounds ship ready to use in
+  both the 2014 and the 2024 rules, and your own are a few lines of JSON.
 - **Encounters on the page**: list a fight's monsters in any page and bring them onto the map
   with one click. Each gets its own token and hit points, and initiative is rolled for everyone.
 - **Attack rolls, saves and conditions**: an ability can roll to hit against armour, ask its
@@ -46,8 +53,8 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
 - **Sheets for anything**: characters, monsters, items, places and quests are free-form sheets.
   Templates give a kind of sheet typed fields, formulas (`floor((@str - 10) / 2)`) and roll
   buttons. Every sheet has notes that link to other sheets with `[[their name]]`.
-- **Compendium**: installable rule packs. The D&D 5e SRD (monsters, spells, equipment, classes
-  and more, under CC BY 4.0) ships with the server.
+- **Compendium**: installable rule packs. The D&D 5e SRD ships with the server in both editions:
+  the 2014 rules (SRD 5.1) and the 2024 rules (SRD 5.2.1), under CC BY 4.0.
 - **Scripting**: TypeScript that runs on the server in a WebAssembly sandbox and reacts to what
   happens at the table. Traps, monster behaviour, ongoing effects, map generation. Players can
   write scripts too; a game master approves each one and it runs with its author's permissions.
