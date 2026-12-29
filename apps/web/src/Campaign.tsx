@@ -102,14 +102,14 @@ function CampaignPages({ id, tab, sub, onSignOut }: { id: string; tab: string; s
             {asPlayer ? 'Back to game master' : 'View as a player'}
           </button>
         )}
-        {snap.role === 'gm' && <a className="button" href={`#/c/${id}/display`} target="_blank" rel="noreferrer" title="Opens only the map and the turn order in a new window, showing what players see. Put it on a screen everyone can look at.">Display</a>}
+        {snap.role === 'gm' && <a className="button wide-only" href={`#/c/${id}/display`} target="_blank" rel="noreferrer" title="Opens only the map and the turn order in a new window, showing what players see. Put it on a screen everyone can look at.">Display</a>}
         <SoundControl {...props} />
         <Clock {...props} />
         <span className={`live ${live ? 'on' : ''}`} title={live ? 'Changes appear as they happen' : 'Trying to reconnect'}>
           {live ? 'Live' : 'Reconnecting'}
         </span>
         <a href="#/account">{snap.me.username}</a>
-        <button onClick={onSignOut}>Sign out</button>
+        <button className="wide-only" onClick={onSignOut}>Sign out</button>
       </header>
       {asPlayer && <p className="notice as-player" role="status">You are seeing what the players see. Hidden tokens, sheets and notes are left out, and nothing can be changed from here.</p>}
       {current === 'table' && (

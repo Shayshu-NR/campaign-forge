@@ -612,3 +612,20 @@ textarea.code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace
 label.button { flex: none; width: auto; display: inline-flex; align-items: center; border: 1px solid var(--ink); border-radius: 2px; padding: 6px 12px; cursor: pointer; }
 
 .ruler .effect { fill: color-mix(in srgb, var(--marker) 30%, transparent); stroke: var(--marker); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* On a phone: the page scrolls as one, the map keeps most of the screen, and the bar keeps to what a player needs mid-game. */
+@media (max-width: 760px) {
+  .campaign { height: auto; min-height: 100%; }
+  .table-layout { flex: none; overflow: visible; }
+  .board-area { min-height: 74vh; }
+  .topbar { gap: 4px 10px; padding: 6px 10px; }
+  .topbar .wordmark, .topbar .wide-only { display: none; }
+  .topbar .campaign-name { flex-basis: 100%; }
+  .topbar .spacer { display: none; }
+  .board-bar { flex-wrap: nowrap; overflow-x: auto; }
+  .board-bar > * { flex: none; }
+  .pools li > :first-child { flex-basis: 100%; }
+  .field { grid-template-columns: 1fr 1fr; }
+  button, .button, select, input { min-height: 40px; }
+  input[type=checkbox], input[type=radio], input[type=range], input[type=color] { min-height: 0; }
+}

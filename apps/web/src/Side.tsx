@@ -212,9 +212,11 @@ export function LogPanel({ snap, base, lastEvent }: PanelProps) {
   const { error, run } = useAction();
   const end = useRef<HTMLLIElement>(null);
   const canWrite = snap.role !== 'spectator';
-  // Braces matter: an effect must not return scrollIntoView's result (a promise in newer browsers).
+  // Keeps the newest line in view by scrolling the log itself, never the page: on a phone the page
+  // is one long column, and a roll must not pull the map out from under a thumb.
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest' });
+    const lines = end.current?.parentElement;
+    if (lines) lines.scrollTop = lines.scrollHeight;
   }, [snap.log.length]);
 
   const send = (input: string) => {
