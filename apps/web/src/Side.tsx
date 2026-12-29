@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { conditionsOf, type Combat, type GameEvent } from '@campaign-forge/core';
+import { conditionRounds, conditionsOf, type Combat, type GameEvent } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
 import type { PanelProps } from './Campaign';
@@ -133,7 +133,7 @@ function Fighter({ c, current, snap, base, open, onToggle }: { c: Combat['combat
       <span className="init">{c.initiative}</span>
       <span className="fighter-name">{c.name}</span>
       {c.hidden && <span className="tag">hidden</span>}
-      {conditionsOf(sheet?.data).map((x) => <span key={x} className="tag condition">{x}</span>)}
+      {conditionsOf(sheet?.data).map((x) => <span key={x} className="tag condition">{x}{conditionRounds(sheet?.data)[x] ? ` ${conditionRounds(sheet?.data)[x]}` : ''}</span>)}
       {hp !== null && (
         <span className="fighter-hp" title={max !== null ? `${hp} of ${max} hit points` : `${hp} hit points`}>
           {hp}{max !== null && <span className="muted"> / {max}</span>}{temp ? <span className="muted"> +{temp}</span> : null}

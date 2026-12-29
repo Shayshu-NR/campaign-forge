@@ -46,6 +46,27 @@ export function conditionsOf(data: Record<string, unknown> | undefined): string[
   return [...new Set(list.filter((c): c is string => typeof c === 'string' && !!c.trim()).map((c) => c.trim().slice(0, 40)))].slice(0, MAX_CONDITIONS);
 }
 
+/** Where a sheet keeps how many rounds each of its conditions has left. A condition without an entry lasts until removed. */
+export const CONDITION_ROUNDS = 'condition_rounds';
+/** Rounds left for the conditions that are timed. */
+export function conditionRounds(data: Record<string, unknown> | undefined): Record<string, number> {
+  const raw = data?.[CONDITION_ROUNDS];
+  const now = conditionsOf(data);
+  const out: Record<string, number> = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (now.includes(k) && typeof v === 'number' && v > 0) out[k] = Math.min(1000, Math.floor(v));
+  }
+  return out;
+}
+/** A round passes: timed conditions count down, and those that reach nothing end. Null if the sheet has none. */
+export function tickConditions(data: Record<string, unknown> | undefined): { changes: Record<string, unknown>; ended: string[] } | null {
+  const rounds = conditionRounds(data);
+  if (!Object.keys(rounds).length) return null;
+  const ended = Object.keys(rounds).filter((k) => rounds[k]! <= 1);
+  const left = Object.fromEntries(Object.entries(rounds).filter(([k]) => !ended.includes(k)).map(([k, v]) => [k, v - 1]));
+  return { changes: { [CONDITION_ROUNDS]: left, ...(ended.length ? { conditions: conditionsOf(data).filter((c) => !ended.includes(c)) } : {}) }, ended };
+}
+
 export function itemsOf(data: Record<string, unknown> | undefined): HeldItem[] {
   const list = data?.items;
   if (!Array.isArray(list)) return [];

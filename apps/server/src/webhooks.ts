@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { Db } from './db.js';
 import { viewFor, type Ctx, type Engine, type StoredEvent } from './engine.js';
+import { eventLine } from '@campaign-forge/core';
 import { HttpError, newId, oneOf, str } from './util.js';
 
 export interface Webhook {
@@ -54,6 +55,37 @@ async function assertPublic(url: URL) {
   const addresses = isIP(host) ? [host] : (await lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
   if (!addresses.length) throw new Error(`Cannot find the host "${host}"`);
   if (addresses.some(privateAddress)) throw new Error('Webhooks cannot point at this server or a private network (set WEBHOOK_ALLOW_PRIVATE=true to allow it)');
+}
+
+/**
+ * Chat services take a message, not an event. An address that belongs to one gets each event as a
+ * line of text in the shape that service reads, and events that are not news are not sent at all.
+ */
+function chatService(url: string): 'discord' | 'slack' | null {
+  try {
+    const { hostname, pathname } = new URL(url);
+    if (/(^|\.)discord(app)?\.com$/.test(hostname) && pathname.startsWith('/api/webhooks/')) return 'discord';
+    if (hostname === 'hooks.slack.com') return 'slack';
+  } catch { /* not an address: no service */ }
+  return null;
+}
+/** Links between sheets mean nothing outside the app: keep the name. Discord refuses more than 2000 characters. */
+const forChat = (line: string) => {
+  const text = line.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, name: string, label?: string) => label ?? name);
+  return text.length > 1900 ? `${text.slice(0, 1900)}…` : text;
+};
+
+/**
+ * What to send a chat service for an event: its message, or null when the event is not news.
+ * Undefined when the address is not a chat service and should get the event itself.
+ */
+export function chatBody(url: string, event: { type: string; payload: unknown; actor?: { name: string; type: string } }): Record<string, unknown> | null | undefined {
+  const service = chatService(url);
+  if (!service) return undefined;
+  const line = eventLine(event);
+  if (line === null) return null;
+  // Nobody is pinged by what a player typed into the game's chat.
+  return service === 'discord' ? { content: forChat(line), allowed_mentions: { parse: [] } } : { text: forChat(line) };
 }
 
 /** Sends campaign events to other systems as signed HTTP POSTs. */
@@ -155,6 +187,7 @@ export class Webhooks {
       if (!(JSON.parse(hook.events) as string[]).some((p) => matches(p, event.type))) continue;
       const view = viewFor(event, hook.view === 'gm' ? 'gm' : 'player', null);
       if (!view) continue;
+      if (chatBody(hook.url, view) === null) continue;
       // One at a time per webhook, so events arrive in the order they happened.
       const previous = this.chains.get(hook.id) ?? Promise.resolve();
       const next = previous.then(() => this.deliver(hook, view, this.retryDelays.length + 1).then(() => {}, () => {}));
@@ -166,7 +199,7 @@ export class Webhooks {
   }
 
   private async deliver(hook: any, event: { seq: number; campaignId: string; type: string; payload: unknown; actor: unknown; ts: number }, maxAttempts: number) {
-    const body = JSON.stringify({ id: event.seq, campaignId: event.campaignId, type: event.type, payload: event.payload, actor: event.actor, ts: event.ts });
+    const body = JSON.stringify(chatBody(hook.url, event as any) ?? { id: event.seq, campaignId: event.campaignId, type: event.type, payload: event.payload, actor: event.actor, ts: event.ts });
     const signature = `sha256=${createHmac('sha256', hook.secret).update(body).digest('hex')}`;
     let status: number | null = null;
     let error: string | null = null;

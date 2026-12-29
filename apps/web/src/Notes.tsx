@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, uploadImage } from './api';
-import { backlinks, parseNotes, resolveLink, tableDie, type Encounter, type Entity, type Inline } from '@campaign-forge/core';
+import { encounterDifficulty, monsterXp, backlinks, parseNotes, resolveLink, tableDie, type Encounter, type Entity, type Inline } from '@campaign-forge/core';
 import { useAction } from './App';
 
 interface LinkContext { entities: Entity[]; campaignId: string; onMissing?: (name: string) => void; canRun?: boolean; sheetId?: string; canRoll?: boolean }
@@ -30,6 +30,10 @@ function EncounterCard({ found, ...ctx }: { found: Encounter } & LinkContext) {
     const done = await api<{ created: unknown[]; missing: string[] }>('POST', `/campaigns/${ctx.campaignId}/encounter`, found);
     setSaid(`${done.created.length} on the map and in the initiative order.${done.missing.length ? ` No sheet called ${done.missing.join(', ')}.` : ''} Open Table to run the fight.`);
   });
+  // How hard it looks, when the sheets say what the monsters are worth and what level the characters are.
+  const worth = found.monsters.map((m) => ({ count: m.count, xp: monsterXp(resolveLink(ctx.entities, m.name)?.data) }));
+  const levels = ctx.entities.filter((e) => e.kind === 'character' && e.ownerId && typeof e.data.level === 'number' && e.data.level > 0).map((e) => e.data.level as number);
+  const rated = ctx.canRun && worth.length > 0 && worth.every((w) => w.xp !== null) ? encounterDifficulty(worth as { xp: number; count: number }[], levels) : null;
   return (
     <div className="encounter">
       <ul>
@@ -38,6 +42,12 @@ function EncounterCard({ found, ...ctx }: { found: Encounter } & LinkContext) {
           return <li key={i}><span className="count">{m.count} ×</span> {sheet ? <a className="wiki" href={`#/c/${ctx.campaignId}/sheets/${sheet.id}`}>{m.name}</a> : <span className="wiki missing" title="There is no sheet with this name">{m.name}</span>}</li>;
         })}
       </ul>
+      {rated && (
+        <p className="muted" title={`2014 guidelines: easy ${rated.thresholds2014.easy}, medium ${rated.thresholds2014.medium}, hard ${rated.thresholds2014.hard}, deadly ${rated.thresholds2014.deadly}, against ${rated.adjusted} after adjusting for numbers. 2024 guidelines: low ${rated.budget2024.low}, moderate ${rated.budget2024.moderate}, high ${rated.budget2024.high}, against ${rated.xp}.`}>
+          {rated.xp.toLocaleString()} experience against {levels.length === 1 ? 'one character' : `${levels.length} characters`} of level {[...new Set(levels)].sort((a, b) => a - b).join(', ')}:{' '}
+          <strong>{rated.rating2014}</strong> by the 2014 guidelines, <strong>{rated.rating2024}</strong> by the 2024 ones.
+        </p>
+      )}
       {ctx.canRun && <button type="button" onClick={start} disabled={busy || !found.monsters.length}>Bring them onto the map</button>}
       {error && <p className="error" role="alert">{error}</p>}
       {said && <p className="muted" role="status">{said}</p>}

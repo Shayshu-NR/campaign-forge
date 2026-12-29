@@ -231,6 +231,16 @@ not shown in Replay.
 | `PATCH`, `DELETE /campaigns/:cid/sessions/:id` | Update, delete | GM |
 | `POST /campaigns/:cid/sessions/:id/rsvp` | `{ answer: "yes" \| "no" \| "maybe" \| null }` for yourself | Member |
 | `POST …/sessions/:id/start`, `POST …/sessions/:id/end` | Start and end play. `end` accepts `{ recap? }`. The session records its first and last event for replay. | GM |
+| `POST …/sessions/:id/recap/draft` | A draft recap in Markdown, built from what the log recorded between the session's start and end: fights and who hurt whom, quests, levels and experience, notable rolls. Only what players saw goes in. → `{ recap }`. Nothing is saved. | GM |
+| `POST …/sessions/:id/recap/post` | Announces the saved recap as a `session.recap` event, which webhooks pass on | GM |
+
+A planned session with a time sends one `session.reminder` event in the 24 hours before it
+starts, saying when it is and who has yet to answer. Moving the session sends another.
+
+`GET /campaigns/:cid?as=player` (and the same on `/events` and in the first WebSocket message,
+`{ token, as: "player" }`) gives a game master the campaign as a spectator sees it: hidden sheets,
+tokens and rolls left out. It is how "View as a player" and the display screen (`#/c/:id/display`)
+work. For anyone else it changes nothing.
 
 ### Scripts
 
@@ -252,6 +262,30 @@ not shown in Replay.
 | `GET /campaigns/:cid/webhooks/:id/deliveries` | Recent deliveries and their outcomes | GM |
 | `GET /campaigns/:cid/sync` | The campaign as one document with ids, for the [command line tool](cli.md) | GM |
 | `POST /campaigns/:cid/sync` | `{ format, changes: [{ type, id, base, next }], force?, dryRun? }` → what was created, updated and deleted, and any conflicts | GM |
+
+A webhook whose address is a Discord webhook (`https://discord.com/api/webhooks/…`) or a Slack
+incoming webhook (`https://hooks.slack.com/…`) is sent a readable line in the shape that service
+expects, instead of signed JSON: chat, open rolls, damage, fights starting and ending, quests,
+levels, session reminders and recaps. Events with nothing to say to a channel are skipped. Choose
+which events it gets as for any webhook, and use the player view so nothing hidden is posted.
+
+### Tools for AI assistants
+
+`POST /mcp` speaks the Model Context Protocol (streamable HTTP, no sessions), so an assistant such
+as Claude can read and run a campaign. It signs in with a personal API key as a bearer token and
+can do exactly what that key's owner can: a player's assistant cannot read the game master's notes.
+
+| Tool | Does |
+|---|---|
+| `list_campaigns`, `campaign_overview` | Where to start: campaigns, then party, quests, fight, map and sessions |
+| `search_sheets`, `read_sheet`, `create_sheet`, `update_sheet` | Sheets by id or exact name |
+| `roll_dice`, `send_chat`, `recent_events` | Play in the log, and read what happened |
+| `map_state`, `move_token`, `deal_damage` | The map on the table |
+| `set_quest_objective`, `set_quest_status`, `add_loot`, `level_up_plan` | Quests, treasure and levels |
+| `list_sessions`, `draft_recap`, `save_recap` | Turn the log's facts into a recap |
+| `search_compendium`, `read_compendium_entry`, `add_from_compendium` | Installed rules content |
+
+With Claude Code: `claude mcp add --transport http campaign-forge https://your.server/mcp --header "Authorization: Bearer <key>"`.
 
 ### Campaign files with their pictures
 

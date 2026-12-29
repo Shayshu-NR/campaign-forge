@@ -7,6 +7,7 @@ import { Assets, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES } from './assets.js';
 import { TUTORIAL_SOUNDS, tutorialCampaign } from './tutorial.js';
 import { Auth } from './auth.js';
 import { Compendium, MAX_PACK_BYTES, requireAdmin } from './compendium.js';
+import { registerMcp } from './mcp.js';
 import { openDb, type Db } from './db.js';
 import { Engine, viewFor, type Ctx, type StoredEvent } from './engine.js';
 import { initSandbox } from './sandbox.js';
@@ -26,6 +27,8 @@ export interface AppOptions {
   trustProxy?: boolean;
   /** Where uploaded images are kept. */
   assetsDir: string;
+  /** Set false to stop the timer that sends session reminders. */
+  reminders?: boolean;
   /** A folder of compendium pack files to install at start-up. */
   packsDir?: string;
   webhooks?: WebhookOptions;
@@ -74,7 +77,11 @@ export async function buildApp(options: AppOptions): Promise<App> {
     app.log.error(err);
     return reply.status(500).send({ error: 'Something went wrong on the server' });
   });
+  // Reminders for sessions that start within a day. Checked each minute; unref so it never holds the process open.
+  const reminders = options.reminders === false ? null : setInterval(() => { engine.sendReminders().catch((e) => app.log.error(e)); }, 60_000);
+  reminders?.unref();
   app.addHook('onClose', async () => {
+    if (reminders) clearInterval(reminders);
     await webhooks.close();
     await db.close();
   });
@@ -99,6 +106,12 @@ export async function buildApp(options: AppOptions): Promise<App> {
     const campaignId: string = p(req).cid;
     return engine.locked(campaignId, async () => fn(await engine.ctxForUser(campaignId, u), req, u));
   };
+  /**
+   * A game master may ask to be shown the campaign as the players see it: for checking what is
+   * hidden, and for a screen everyone at the table can look at. They are given a spectator's view,
+   * which owns nothing and can change nothing.
+   */
+  const viewAs = (ctx: Ctx, as: unknown): Ctx => (as === 'player' && ctx.role === 'gm' ? { ...ctx, role: 'spectator', userId: null } : ctx);
   const done = (fn: (ctx: Ctx, req: Req) => Promise<unknown>) => inCampaign(async (ctx, req) => (await fn(ctx, req), OK));
 
   // ---- accounts ---------------------------------------------------------------------------
@@ -159,7 +172,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
       for (const key of Object.keys(file)) file[key] = swap(file[key]);
     });
   });
-  app.get('/api/campaigns/:cid', inCampaign((ctx, _req, u) => engine.snapshot(ctx, u)));
+  app.get('/api/campaigns/:cid', inCampaign((ctx, req, u) => engine.snapshot(viewAs(ctx, q(req).as), u)));
   app.patch('/api/campaigns/:cid', inCampaign((ctx, req) => engine.updateCampaign(ctx, body(req))));
   app.delete('/api/campaigns/:cid', done(async (ctx) => {
     if (ctx.role === 'gm') await assets.removeAll(ctx.campaignId);
@@ -177,7 +190,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.get('/api/campaigns/:cid/members', inCampaign((ctx) => engine.members(ctx.campaignId)));
   app.patch('/api/campaigns/:cid/members/:uid', inCampaign((ctx, req) => engine.setMemberRole(ctx, p(req).uid, body(req).role)));
   app.delete('/api/campaigns/:cid/members/:uid', inCampaign((ctx, req) => engine.setMemberRole(ctx, p(req).uid, null)));
-  app.get('/api/campaigns/:cid/events', inCampaign((ctx, req) => engine.events(ctx, Number(q(req).after) || 0, Number(q(req).limit) || 200)));
+  app.get('/api/campaigns/:cid/events', inCampaign((ctx, req) => engine.events(viewAs(ctx, q(req).as), Number(q(req).after) || 0, Number(q(req).limit) || 200)));
 
   // ---- entities ---------------------------------------------------------------------------
   app.get('/api/campaigns/:cid/entities', inCampaign((ctx, req) => engine.listEntities(ctx, q(req).kind)));
@@ -206,6 +219,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.post('/api/campaigns/:cid/templates', inCampaign((ctx, req) => engine.saveTemplate(ctx, body(req))));
   app.put('/api/campaigns/:cid/templates/:id', inCampaign((ctx, req) => engine.saveTemplate(ctx, body(req), p(req).id)));
   app.delete('/api/campaigns/:cid/templates/:id', done((ctx, req) => engine.deleteTemplate(ctx, p(req).id)));
+
+  registerMcp(app, { engine, auth, compendium });
 
   // ---- compendium -------------------------------------------------------------------------
   app.get('/api/packs', async (req) => (await user(req), compendium.packs()));
@@ -313,6 +328,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.delete('/api/campaigns/:cid/sessions/:id', done((ctx, req) => engine.deleteSession(ctx, p(req).id)));
   app.post('/api/campaigns/:cid/sessions/:id/rsvp', inCampaign((ctx, req) => engine.rsvp(ctx, p(req).id, body(req).answer)));
   app.post('/api/campaigns/:cid/sessions/:id/start', inCampaign((ctx, req) => engine.startSession(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/sessions/:id/recap/draft', inCampaign((ctx, req) => engine.draftRecap(ctx, p(req).id)));
+  app.post('/api/campaigns/:cid/sessions/:id/recap/post', inCampaign((ctx, req) => engine.postRecap(ctx, p(req).id)));
   app.post('/api/campaigns/:cid/sessions/:id/end', inCampaign((ctx, req) => engine.endSession(ctx, p(req).id, body(req))));
 
   // ---- sync with a folder of files (the command line tool) ---------------------------------
@@ -367,9 +384,12 @@ export async function buildApp(options: AppOptions): Promise<App> {
       if (started) return;
       started = true;
       try {
-        const u = await auth.userForToken(JSON.parse(raw.toString()).token);
+        const hello = JSON.parse(raw.toString());
+        const u = await auth.userForToken(hello.token);
         if (!u) throw new HttpError(401, 'Sign in to continue');
         let role = (await engine.ctxForUser(campaignId, u)).role;
+        // A game master watching as the players do is sent what a spectator would be.
+        const seenAs = () => viewAs({ campaignId, role, userId: u.id, depth: 0, actor: { type: 'user', id: u.id, name: u.username } }, hello.as);
         clearTimeout(timer);
         // The tab may have gone while the sign-in was being checked. Registering it now would leave
         // that person shown as connected, and a listener running, for good.
@@ -385,7 +405,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
               if (!now) return socket.close(4403, 'You are no longer in this campaign');
               role = now;
             }
-            const view = viewFor(e, role, u.id);
+            const as = seenAs();
+            const view = viewFor(e, as.role, as.userId);
             if (view) socket.send(JSON.stringify(view));
           }).catch(() => socket.close(1011, 'Server error'));
         };

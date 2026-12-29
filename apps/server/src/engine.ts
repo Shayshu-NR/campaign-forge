@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, DEFAULT_PROGRESSION, parseProgression, resourcesOf, spendResource, MAX_ENCOUNTER, rollTables, USES_FIELD, usesOf, usesSpent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, conditionsOf, draftRecap, tickConditions, DEFAULT_PROGRESSION, parseProgression, resourcesOf, spendResource, MAX_ENCOUNTER, rollTables, USES_FIELD, usesOf, usesSpent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type Calendar, type CombatRules, type Hit, type HitNote, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
@@ -1459,9 +1459,27 @@ export class Engine {
     const combat: Combat = { ...before, currentId: before.combatants[nextIndex]!.id, round: before.round + (wrapped ? 1 : 0) };
     await this.record(ctx.campaignId, 'campaigns', ctx.campaignId);
     await this.db.run('UPDATE campaigns SET combat = ? WHERE id = ?', [JSON.stringify(combat), ctx.campaignId]);
-    if (wrapped) await this.emit(ctx, 'round.started', { combat, round: combat.round }, vis({ combat: publicCombat(combat), round: combat.round }));
+    if (wrapped) {
+      await this.emit(ctx, 'round.started', { combat, round: combat.round }, vis({ combat: publicCombat(combat), round: combat.round }));
+      await this.passRound(ctx, combat);
+    }
     await this.emitTurn(ctx, combat);
     return combat;
+  }
+
+  /** A new round: conditions that were given a number of rounds count down, and end when it runs out. */
+  private async passRound(ctx: Ctx, combat: Combat) {
+    const system: Ctx = { ...ctx, role: 'gm', actor: { type: 'system', id: 'system', name: 'Campaign Forge' } };
+    for (const id of new Set(combat.combatants.map((c) => c.entityId).filter((x): x is string => !!x))) {
+      const row = await this.db.get('SELECT * FROM entities WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
+      const tick = row && tickConditions(entityFromRow(row).data);
+      if (!tick) continue;
+      const sheet = await this.updateEntity(system, id, { data: tick.changes });
+      if (tick.ended.length) {
+        await this.emit(system, 'chat.message', { text: `${sheet.name} is no longer ${tick.ended.join(' or ')}.` }, { audience: sheet.visibility === 'party' ? 'all' : 'gm' });
+        await this.emit(system, 'condition.ended', { entity: { id: sheet.id, name: sheet.name }, conditions: tick.ended }, { audience: sheet.visibility === 'party' ? 'all' : 'gm' });
+      }
+    }
   }
 
   async endCombat(ctx: Ctx): Promise<Combat> {
@@ -1979,6 +1997,19 @@ export class Engine {
       const open = shown && { ...said, target: named, source: hit.source && all.find((e) => e.id === hit.source!.id)?.visibility === 'party' ? hit.source : null };
       await this.emit(ctx, 'damage.dealt', payload, vis(open ? { ...open, text: describeHit(open), down: payload.down } : undefined));
     }
+    // Holding something in mind: a hit puts it at risk, and going down ends it.
+    if (!heal && amount > 0 && conditionsOf(target.data).includes('concentrating')) {
+      const system: Ctx = { ...ctx, role: 'gm', actor: { type: 'system', id: 'system', name: 'Campaign Forge' } };
+      const audience = target.visibility === 'party' ? 'all' as const : 'gm' as const;
+      if (payload.down) {
+        await this.updateEntity(system, target.id, { data: { conditions: conditionsOf(target.data).filter((c) => c !== 'concentrating') } });
+        await this.emit(system, 'chat.message', { text: `${target.name} goes down and loses concentration.` }, { audience });
+      } else {
+        const dc = Math.max(10, Math.floor(amount / 2));
+        await this.emit(system, 'chat.message', { text: `${target.name} is concentrating and took ${amount} damage. Keeping it takes a save against ${dc} (10, or half the damage if that is more).` }, { audience });
+        await this.emit(system, 'concentration.tested', { entity: { id: target.id, name: target.name }, damage: amount, dc }, { audience });
+      }
+    }
     return payload;
   }
 
@@ -2054,10 +2085,13 @@ export class Engine {
   async updateSession(ctx: Ctx, id: string, patch: any): Promise<Session> {
     this.gm(ctx);
     const before = await this.sessionRaw(ctx, id);
+    const scheduledAt = patch.scheduledAt === undefined ? before.scheduledAt : this.when(patch.scheduledAt);
+    // A session moved to another time is reminded about again.
+    if (scheduledAt !== before.scheduledAt) await this.db.run('UPDATE sessions SET reminded_at = NULL WHERE id = ?', [id]);
     return this.saveSession(ctx, {
       ...before,
       title: patch.title === undefined ? before.title : str(patch.title, 'title', 120),
-      scheduledAt: patch.scheduledAt === undefined ? before.scheduledAt : this.when(patch.scheduledAt),
+      scheduledAt,
       recap: patch.recap === undefined ? before.recap : str(patch.recap, 'recap', MAX_BODY, 0),
       gmNotes: patch.gmNotes === undefined ? before.gmNotes : str(patch.gmNotes, 'gmNotes', MAX_BODY, 0),
     });
@@ -2092,6 +2126,47 @@ export class Engine {
       ...before, status: 'done', endedAt: Date.now(), lastSeq: await this.currentSeq(ctx.campaignId) + 1,
       recap: input.recap === undefined ? before.recap : str(input.recap, 'recap', MAX_BODY, 0),
     }, 'session.ended');
+  }
+
+  /**
+   * A first draft of a session's recap, written from what the log recorded while it ran. Built from
+   * the players' view of the events, so nothing the game master kept hidden reaches the recap.
+   */
+  async draftRecap(ctx: Ctx, id: string): Promise<{ recap: string }> {
+    this.gm(ctx);
+    const s = await this.sessionRaw(ctx, id);
+    if (s.firstSeq === null) throw new HttpError(400, 'This session has not been played yet. Start it, play, and the draft is written from what happens.');
+    const rows = await this.db.all('SELECT * FROM events WHERE campaign_id = ? AND seq >= ? AND seq <= ? ORDER BY seq LIMIT 20000',
+      [ctx.campaignId, s.firstSeq, s.lastSeq ?? Number.MAX_SAFE_INTEGER]);
+    const seen = rows.map(eventFromRow).map((e) => viewFor(e, 'player', null)).filter((e): e is GameEvent => !!e);
+    return { recap: draftRecap(seen, { title: s.title, startedAt: s.startedAt, endedAt: s.endedAt ?? Date.now() }) };
+  }
+
+  /** Announces a session's recap, so webhooks can carry it to wherever the group talks. */
+  async postRecap(ctx: Ctx, id: string): Promise<Session> {
+    this.gm(ctx);
+    const s = await this.sessionRaw(ctx, id);
+    if (!s.recap.trim()) throw new HttpError(400, 'There is no recap to post yet');
+    await this.emit(ctx, 'session.recap', { session: publicSession(s), recap: s.recap });
+    return s;
+  }
+
+  /**
+   * Sends the reminder for every planned session that starts within a day and has not had one.
+   * Called on a timer. The reminder is an event, so it reaches the log's listeners and webhooks.
+   */
+  async sendReminders(now = Date.now()): Promise<number> {
+    const due = await this.db.all('SELECT * FROM sessions WHERE status = ? AND scheduled_at IS NOT NULL AND scheduled_at > ? AND scheduled_at <= ? AND reminded_at IS NULL',
+      ['planned', now, now + 24 * 3_600_000]);
+    for (const row of due) {
+      const s = sessionFromRow(row);
+      await this.db.run('UPDATE sessions SET reminded_at = ? WHERE id = ?', [now, s.id]);
+      const ctx: Ctx = { campaignId: s.campaignId, actor: { type: 'system', id: 'system', name: 'Campaign Forge' }, role: 'gm', userId: null, depth: 0 };
+      const hours = Math.round((s.scheduledAt! - now) / 3_600_000);
+      const waiting = (await this.members(s.campaignId)).filter((m) => m.role !== 'spectator' && !s.rsvps[m.userId]).map((m) => m.username);
+      await this.emit(ctx, 'session.reminder', { session: publicSession(s), when: hours <= 1 ? 'within the hour' : `in about ${hours} hours`, at: s.scheduledAt, waiting });
+    }
+    return due.length;
   }
 
   async deleteSession(ctx: Ctx, id: string) {

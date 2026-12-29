@@ -329,6 +329,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE campaigns ADD COLUMN progression TEXT NOT NULL DEFAULT '';
   `,
+  // 17: when a planned session's reminder went out
+  `
+  ALTER TABLE sessions ADD COLUMN reminded_at BIGINT;
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

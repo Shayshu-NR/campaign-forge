@@ -27,6 +27,8 @@ export function Webhooks({ base }: { base: string }) {
       <p className="muted">
         Each matching event is sent to the address as a JSON POST, signed with the webhook's secret in
         the <code>X-Campaign-Forge-Signature</code> header. Failed deliveries are tried three times.
+        Paste a Discord or Slack webhook address instead and events arrive there as messages: rolls, chat, quests,
+        level-ups, session reminders a day ahead, and recaps you post. For a channel players read, choose what players can see.
       </p>
       <ul className="people">
         {hooks.map((h) => (

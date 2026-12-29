@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { resourcesOf, resourceLeft, usesOf, usesSpent, abilitiesOf, conditionsOf, itemsOf, MAX_ABILITIES, MAX_CONDITIONS, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
+import { resourcesOf, resourceLeft, usesOf, usesSpent, abilitiesOf, conditionRounds, conditionsOf, itemsOf, MAX_ABILITIES, MAX_CONDITIONS, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
 import { setAim } from './Animations';
 import { api } from './api';
 import { useAction } from './App';
@@ -95,7 +95,7 @@ function TypedFields({ template, values, derived, onChange, onRoll, readOnly, en
 }
 
 /** Fields of a sheet that are edited in their own section. */
-const OWN_EDITOR = new Set(['abilities', 'items', 'conditions', 'uses_spent', 'resources', 'features', 'paths', 'path', 'objectives', 'loot']);
+const OWN_EDITOR = new Set(['abilities', 'items', 'conditions', 'condition_rounds', 'uses_spent', 'resources', 'features', 'paths', 'path', 'objectives', 'loot']);
 /** Features written as prose on an older sheet stay an ordinary field until a level-up turns them into a list. */
 const own = (key: string, value: unknown) => OWN_EDITOR.has(key) && !(key === 'features' && typeof value === 'string');
 const NEW_ABILITY: Ability = { name: '', description: '', target: 'none', animation: '', roll: '', effect: 'none', damageType: '', attack: '', save: '', saveDc: 10, saveHalf: true, magical: false, times: 1, uses: 0, recharge: 0, resource: '', cost: 1 };
@@ -217,20 +217,23 @@ function Abilities({ entity, snap, base, canEdit, onAim }: { entity: Entity; sna
 function Conditions({ entity, base, canEdit }: { entity: Entity; base: string; canEdit: boolean }) {
   const { error, busy, run } = useAction();
   const [adding, setAdding] = useState('');
+  const [rounds, setRounds] = useState('');
   const now = conditionsOf(entity.data);
-  const save = (conditions: string[]) => run(() => api('PATCH', `${base}/entities/${entity.id}`, { data: { conditions } }));
+  const timed = conditionRounds(entity.data);
+  const save = (conditions: string[], left: Record<string, number> = timed) => run(() => api('PATCH', `${base}/entities/${entity.id}`, { data: { conditions, condition_rounds: Object.fromEntries(Object.entries(left).filter(([k]) => conditions.includes(k))) } }));
   if (!now.length && !canEdit) return null;
   return (
     <section className="conditions stack">
       <h3>Conditions</h3>
       {now.length > 0 ? (
         <ul className="tag-list">
-          {now.map((c) => <li key={c} className="tag">{c}{canEdit && <button type="button" disabled={busy} aria-label={`Remove ${c}`} onClick={() => save(now.filter((x) => x !== c))}>×</button>}</li>)}
+          {now.map((c) => <li key={c} className="tag">{c}{timed[c] ? ` (${timed[c]} ${timed[c] === 1 ? 'round' : 'rounds'} left)` : ''}{canEdit && <button type="button" disabled={busy} aria-label={`Remove ${c}`} onClick={() => save(now.filter((x) => x !== c))}>×</button>}</li>)}
         </ul>
-      ) : <p className="muted">None. Add what the sheet is under, such as prone or poisoned. It shows in the initiative order, and scripts can read it.</p>}
+      ) : <p className="muted">None. Add what the sheet is under, such as prone or poisoned. It shows in the initiative order, and scripts can read it. Give it a number of rounds and it ends by itself. A sheet that is "concentrating" is reminded to save when it is hit.</p>}
       {canEdit && (
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) save([...now, adding.trim().toLowerCase()]).then(() => setAdding('')); }}>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) save([...now, adding.trim().toLowerCase()], Number(rounds) > 0 ? { ...timed, [adding.trim().toLowerCase()]: Math.floor(Number(rounds)) } : timed).then(() => { setAdding(''); setRounds(''); }); }}>
           <input className="grow" value={adding} maxLength={40} list="condition-names" onChange={(e) => setAdding(e.target.value)} placeholder="Add a condition" aria-label="Condition to add" />
+          <label className="inline" title="Counts down as each round of a fight begins, and the condition ends by itself. Leave empty for one that lasts until removed.">for<input className="narrow" type="number" min="1" max="1000" value={rounds} onChange={(e) => setRounds(e.target.value)} placeholder="any" aria-label="Rounds it lasts" />rounds</label>
           <datalist id="condition-names">{CONDITIONS.map((c) => <option key={c} value={c} />)}</datalist>
           <button disabled={!adding.trim() || busy || now.length >= MAX_CONDITIONS}>Add</button>
         </form>

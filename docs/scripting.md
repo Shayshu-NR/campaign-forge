@@ -264,6 +264,14 @@ A sheet's `conditions` field is a list of words such as "prone" or "poisoned". I
 sheet and next to the name in the initiative order, and scripts read and write it like any
 other field: `entities.update(id, { data: { conditions: ['prone'] } })`.
 
+Conditions can be timed. A sheet's `condition_rounds` field maps a condition to the rounds it has
+left (`{ "poisoned": 3 }`). At the start of each round of a fight the numbers count down for every
+sheet in the initiative order, and a condition that runs out is removed, with a line in the log and
+a `condition.ended` event (`{ entity, conditions }`). A sheet with the condition `concentrating`
+that takes damage is told the save it needs (10, or half the damage if more) and a
+`concentration.tested` event (`{ entity, damage, dc }`) fires, so a script can roll it; going down
+ends the concentration.
+
 ### Encounters
 
 ```ts
@@ -290,6 +298,10 @@ becomes a list with a "Bring them onto the map" button for the game master:
 at 12, 6
 ```
 ````
+
+For a game master, an encounter block also says how hard the fight looks, by the 2014 and the 2024
+D&D guidelines, when the monsters' sheets carry `xp` or `cr` and the players' characters a `level`.
+`encounterDifficulty` and `monsterXp` are exported from `@campaign-forge/core`.
 
 ### Tables to roll on
 

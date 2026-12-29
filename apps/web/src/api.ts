@@ -53,7 +53,8 @@ export function onLiveEvent(fn: (e: GameEvent) => void) {
  * Loads a campaign and keeps it current. Events that arrive while the catch-up request is in
  * flight are buffered, so nothing between the snapshot and the socket opening is lost.
  */
-export function useCampaign(id: string) {
+/** Follows a campaign live. `as` "player" asks for what the players see, which only a game master needs to ask. */
+export function useCampaign(id: string, as?: 'player') {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
@@ -73,7 +74,7 @@ export function useCampaign(id: string) {
     };
     const connect = async () => {
       try {
-        const s = await api<Snapshot>('GET', `/campaigns/${id}`);
+        const s = await api<Snapshot>('GET', `/campaigns/${id}${as ? `?as=${as}` : ''}`);
         if (closed) return;
         seq.current = s.lastSeq;
         setSnap(s);
@@ -84,12 +85,12 @@ export function useCampaign(id: string) {
       }
       let buffer: GameEvent[] | null = [];
       ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/campaigns/${id}/ws`);
-      ws.onopen = () => ws!.send(JSON.stringify({ token: getToken() }));
+      ws.onopen = () => ws!.send(JSON.stringify({ token: getToken(), as }));
       ws.onmessage = async (m) => {
         const e = JSON.parse(m.data);
         if (e.type === 'presence') return setOnline(e.online);
         if (e.type === 'ready') {
-          const missed = await api<GameEvent[]>('GET', `/campaigns/${id}/events?after=${seq.current}&limit=500`).catch(() => []);
+          const missed = await api<GameEvent[]>('GET', `/campaigns/${id}/events?after=${seq.current}&limit=500${as ? `&as=${as}` : ''}`).catch(() => []);
           if (closed) return;
           apply([...missed, ...(buffer ?? [])].sort((a, b) => a.seq - b.seq));
           buffer = null;
@@ -116,7 +117,7 @@ export function useCampaign(id: string) {
       clearTimeout(retry);
       ws?.close();
     };
-  }, [id]);
+  }, [id, as]);
 
   return { snap, error, live, lastEvent, online };
 }

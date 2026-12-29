@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { GameEvent, Snapshot } from '@campaign-forge/core';
 import { useCampaign } from './api';
 import { Board } from './Board';
@@ -35,8 +35,50 @@ const TABS = [
   { id: 'settings', label: 'Settings', roles: ['gm', 'player', 'spectator'] },
 ];
 
-export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string; sub?: string; onSignOut: () => void }) {
-  const { snap, error, live, lastEvent, online } = useCampaign(id);
+/**
+ * The map and whose turn it is, and nothing else: for a television or a projector everyone at the
+ * table can see. It shows what players may see, whoever opens it.
+ */
+function Display({ id }: { id: string }) {
+  const { snap, error, lastEvent } = useCampaign(id, 'player');
+  const [line, setLine] = useState<GameEvent | null>(null);
+  useEffect(() => {
+    if (!lastEvent || !['dice.rolled', 'damage.dealt'].includes(lastEvent.type)) return;
+    setLine(lastEvent);
+    const t = setTimeout(() => setLine(null), 9000);
+    return () => clearTimeout(t);
+  }, [lastEvent?.seq]);
+  if (error) return <main className="signin"><div className="signin-sheet"><p className="error">{error}</p></div></main>;
+  if (!snap) return null;
+  const { combat } = snap;
+  const p = (line?.payload ?? {}) as { label?: string; total?: number; text?: string };
+  return (
+    <div className="display">
+      <Board snap={snap} base={`/campaigns/${id}`} lastEvent={lastEvent} readOnly display />
+      {combat.active && (
+        <ol className="display-order" aria-label={`Initiative, round ${combat.round}`}>
+          <li className="display-round">Round {combat.round}</li>
+          {combat.combatants.map((c) => <li key={c.id} aria-current={c.id === combat.currentId ? 'true' : undefined}>{c.name}</li>)}
+        </ol>
+      )}
+      {line && (
+        <p className="display-line" role="status">
+          {line.type === 'dice.rolled' ? <><span>{line.actor.name}{p.label ? `, ${p.label}` : ''}</span><strong>{p.total}</strong></> : <span>{p.text}</span>}
+        </p>
+      )}
+      <a className="display-leave" href={`#/c/${id}/table`}>Leave the display</a>
+    </div>
+  );
+}
+
+export function Campaign(props: { id: string; tab: string; sub?: string; onSignOut: () => void }) {
+  if (props.tab === 'display') return <Display id={props.id} />;
+  return <CampaignPages {...props} />;
+}
+
+function CampaignPages({ id, tab, sub, onSignOut }: { id: string; tab: string; sub?: string; onSignOut: () => void }) {
+  const [asPlayer, setAsPlayer] = useState(false);
+  const { snap, error, live, lastEvent, online } = useCampaign(id, asPlayer ? 'player' : undefined);
   const [openSheet, setOpenSheet] = useState<string | null>(null);
   if (error) return <main className="signin"><div className="signin-sheet"><p className="error">{error}</p><a href="#/">Back to your campaigns</a></div></main>;
   if (!snap) return null;
@@ -55,6 +97,12 @@ export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string;
           ))}
         </nav>
         <span className="spacer" />
+        {(snap.role === 'gm' || asPlayer) && (
+          <button type="button" aria-pressed={asPlayer} title="See the campaign as the players do: what is hidden from them is hidden from you, and nothing can be changed" onClick={() => setAsPlayer(!asPlayer)}>
+            {asPlayer ? 'Back to game master' : 'View as a player'}
+          </button>
+        )}
+        {snap.role === 'gm' && <a className="button" href={`#/c/${id}/display`} target="_blank" rel="noreferrer" title="Opens only the map and the turn order in a new window, showing what players see. Put it on a screen everyone can look at.">Display</a>}
         <SoundControl {...props} />
         <Clock {...props} />
         <span className={`live ${live ? 'on' : ''}`} title={live ? 'Changes appear as they happen' : 'Trying to reconnect'}>
@@ -63,6 +111,7 @@ export function Campaign({ id, tab, sub, onSignOut }: { id: string; tab: string;
         <a href="#/account">{snap.me.username}</a>
         <button onClick={onSignOut}>Sign out</button>
       </header>
+      {asPlayer && <p className="notice as-player" role="status">You are seeing what the players see. Hidden tokens, sheets and notes are left out, and nothing can be changed from here.</p>}
       {current === 'table' && (
         <div className="table-layout">
           <Board {...props} />

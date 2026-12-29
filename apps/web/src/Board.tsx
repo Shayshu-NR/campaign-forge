@@ -54,7 +54,7 @@ function Shape({ d, onClick }: { d: Pick<Drawing, 'kind' | 'points' | 'color' | 
   return <polyline points={p.join(' ')} {...common} />;
 }
 
-export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOnly?: boolean }) {
+export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps & { readOnly?: boolean; /** Nothing but the map, fitted to the screen: for a screen the whole table looks at. */ display?: boolean }) {
   const isGm = snap.role === 'gm';
   const canWrite = snap.role !== 'spectator' && !readOnly;
   const [viewId, setViewId] = useState<string | null>(null);
@@ -114,8 +114,14 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   // A big map opens fitted to the screen; a small one keeps the usual zoom.
   useEffect(() => {
     const box = scroller.current?.getBoundingClientRect();
-    if (box && (screen.width * 40 > box.width * 1.5 || screen.height * 40 > box.height * 1.5)) fit(); else setZoom(40);
-  }, [map?.id, iso]);
+    if (display || (box && (screen.width * 40 > box.width * 1.5 || screen.height * 40 > box.height * 1.5))) fit(); else setZoom(40);
+  }, [map?.id, iso, display]);
+  // A display has nobody at it to press Fit when the window changes.
+  useEffect(() => {
+    if (!display) return;
+    addEventListener('resize', fit);
+    return () => removeEventListener('resize', fit);
+  });
   const cellsPath = (keys: Iterable<string>) => {
     let d = '';
     for (const k of keys) {
@@ -247,7 +253,7 @@ export function Board({ snap, base, lastEvent, readOnly }: PanelProps & { readOn
   const steps = ruler ? cellDistance(type, ruler.from, ruler.to) : 0;
 
   return (
-    <section className="board-area">
+    <section className={`board-area ${display ? 'on-display' : ''}`}>
       <div className="board-bar">
         {isGm ? (
           <select value={map.id} onChange={(e) => setViewId(e.target.value)} aria-label="Map">

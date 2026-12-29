@@ -53,7 +53,8 @@ export function applyEvent(state: Snapshot, event: GameEvent): Snapshot {
     if (p.campaign) next.campaign = { ...next.campaign, ...p.campaign };
   } else if (domain === 'session') {
     if (event.type === 'session.deleted') next.sessions = without(next.sessions, p.id);
-    else if (p.session) next.sessions = upsert(next.sessions, p.session);
+    // A reminder or a posted recap is news about a session, and carries only what everyone may read of it.
+    else if (p.session && event.type !== 'session.reminder' && event.type !== 'session.recap') next.sessions = upsert(next.sessions, p.session);
   } else if (domain === 'audio') {
     if (p.audio) next.campaign = { ...next.campaign, audio: p.audio };
     // A sound effect (audio.effect) is a moment, not a state: nothing to remember.

@@ -10,11 +10,20 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   as spell slots are spent by abilities and come back with a short or long rest. Levels come at
   milestones or from experience. The D&D 5e classes, species and backgrounds ship ready to use in
   both the 2014 and the 2024 rules, and your own are a few lines of JSON.
+- **Recaps that write themselves, and a channel that hears about it**: after a session, draft the
+  recap from what the log recorded. Point a webhook at Discord or Slack and rolls, quests, recaps
+  and a reminder the day before each session arrive there as readable messages.
+- **Tools for AI assistants**: an MCP endpoint lets an assistant read and run the campaign with
+  one person's API key and exactly that person's permissions.
+- **A screen for the table, and the players' view**: open the display on a television for the map
+  and turn order as players may see them; a game master can switch to "View as a player" anywhere.
 - **Encounters on the page**: list a fight's monsters in any page and bring them onto the map
   with one click. Each gets its own token and hit points, and initiative is rolled for everyone.
 - **Attack rolls, saves and conditions**: an ability can roll to hit against armour, ask its
   targets for a saving throw, and deal half or nothing on a save. It can strike several times,
-  run out until a rest, recharge on a die, and count as magical. Sheets carry conditions.
+  run out until a rest, recharge on a die, and count as magical. Sheets carry conditions, which
+  can end by themselves after a number of rounds; concentration is checked when its holder is hit.
+  Encounters are rated by the 2014 and 2024 difficulty guidelines.
 - **Tables to roll on**: head a table's first column with a die and the page gets a Roll button.
 - **Maps seen from an angle**: a square grid can be drawn isometric, as diamonds with tokens
   standing on them, to sit over a picture drawn that way. Fog, walls and sight work as usual.

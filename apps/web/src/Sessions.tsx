@@ -28,6 +28,7 @@ function SessionDetail({ session, snap, base, onGone }: { session: Session; snap
   const [title, setTitle] = useState(session.title);
   const [at, setAt] = useState(toInput(session.scheduledAt));
   const { error, busy, run } = useAction();
+  const [posted, setPosted] = useState(false);
   useEffect(() => {
     setTitle(session.title);
     setAt(toInput(session.scheduledAt));
@@ -86,6 +87,17 @@ function SessionDetail({ session, snap, base, onGone }: { session: Session; snap
 
       <section>
         <h3>Recap</h3>
+        {isGm && session.firstSeq !== null && (
+          <div className="row">
+            <button type="button" disabled={busy} title="Writes a summary from what the log recorded while the session ran: fights, quests, levels, loot and notable rolls"
+              onClick={() => (!session.recap.trim() || confirm('Replace the recap with a new draft written from the log?')) && run(async () => { const { recap } = await api<{ recap: string }>('POST', `${url}/recap/draft`); await api('PATCH', url, { recap }); })}>
+              {session.recap.trim() ? 'Draft again from what happened' : 'Draft from what happened'}
+            </button>
+            {session.recap.trim() && <button type="button" disabled={busy} title="Sends the recap to the campaign's webhooks, such as a Discord channel" onClick={() => run(async () => { await api('POST', `${url}/recap/post`); setPosted(true); })}>Post the recap</button>}
+            {posted && <span className="ok" role="status">Posted</span>}
+            <span className="muted">The draft uses only what players could see.</span>
+          </div>
+        )}
         <Notes body={session.recap} canEdit={isGm} label="recap" empty={isGm ? 'Nothing written yet. A recap is what everyone reads before the next session.' : 'The game master has not written a recap yet.'}
           onSave={(recap) => api('PATCH', url, { recap })} {...links} />
       </section>

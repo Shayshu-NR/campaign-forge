@@ -14,3 +14,5 @@ export * from './terrain.js';
 export * from './motion.js';
 export * from './damage.js';
 export * from './progress.js';
+export * from './recap.js';
+export * from './difficulty.js';
