@@ -585,6 +585,66 @@ function TokenEditor({ token, base, entities, showVision, onDone }: { token: Tok
 }
 
 /** Creates a map, or edits `map` when one is given. */
+/**
+ * Reads a map's picture and returns the cells that are mostly dark, which on most drawn maps is
+ * the rock, the void and the walls. `darkness` is how dark a pixel must be to count, from 0 to 1.
+ */
+async function darkCells(url: string, cols: number, rows: number, darkness: number): Promise<string[]> {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = url;
+  try { await img.decode(); } catch { throw new Error('The picture could not be loaded to look at.'); }
+  const per = 8;
+  const canvas = document.createElement('canvas');
+  canvas.width = cols * per;
+  canvas.height = rows * per;
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0, canvas.width, canvas.height);
+  let data: Uint8ClampedArray;
+  try { data = g.getImageData(0, 0, canvas.width, canvas.height).data; } catch { throw new Error('This picture lives on another site that does not let it be read. Upload it here instead.'); }
+  const found: string[] = [];
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      let dark = 0;
+      for (let py = 0; py < per; py++) {
+        for (let px = 0; px < per; px++) {
+          const i = ((y * per + py) * canvas.width + x * per + px) * 4;
+          // Transparent pixels are outside the drawing, which is as good as wall.
+          if (data[i + 3]! < 40 || (0.2126 * data[i]! + 0.7152 * data[i + 1]! + 0.0722 * data[i + 2]!) / 255 < darkness) dark++;
+        }
+      }
+      if (dark > per * per * 0.6) found.push(cellKey(x, y));
+    }
+  }
+  return found;
+}
+
+/** Offers to wall off the dark parts of a map's picture, showing how many cells that would be before doing it. */
+function FindWalls({ base, map }: { base: string; map: GridMap }) {
+  const [darkness, setDarkness] = useState(0.22);
+  const [found, setFound] = useState<string[] | null>(null);
+  const [said, setSaid] = useState('');
+  const { error, busy, run } = useAction();
+  if (!map.backgroundUrl || map.gridType !== 'square' || map.view !== 'flat') return null;
+  const fresh = found?.filter((k) => !map.walls.includes(k)) ?? [];
+  return (
+    <div className="stack find-walls">
+      <h3>Walls from the picture</h3>
+      <p className="muted">Looks at the picture and walls off the cells that are mostly dark: on most drawn maps that is the rock and the walls. Check the result and tidy it with the Wall tools.</p>
+      <label>How dark counts as wall
+        <input type="range" min={0.05} max={0.6} step={0.01} value={darkness} onChange={(e) => { setDarkness(Number(e.target.value)); setFound(null); setSaid(''); }} />
+      </label>
+      <div className="row">
+        <button type="button" disabled={busy} onClick={() => run(async () => { setSaid(''); setFound(await darkCells(map.backgroundUrl!, map.cols, map.rows, darkness)); })}>Look at the picture</button>
+        {found && <button type="button" className="primary" disabled={busy || !fresh.length} onClick={() => run(async () => { await api('POST', `${base}/maps/${map.id}/cells`, { layer: 'walls', cells: fresh.map((k) => k.split(',').map(Number)), on: true }); setSaid(`Added ${fresh.length} wall cells. Undo takes them back.`); setFound(null); })}>Add {fresh.length} wall cells</button>}
+      </div>
+      {found && <p className="muted" role="status">{found.length} of {map.cols * map.rows} cells are dark{found.length - fresh.length ? `, ${found.length - fresh.length} of them walls already` : ''}.{found.length > map.cols * map.rows * 0.8 ? ' That is most of the map: try a lower setting.' : ''}</p>}
+      {said && <p className="ok" role="status">{said}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }: { base: string; map?: GridMap; parentId?: string; first?: boolean; tracks?: Track[]; onDone?: (mapId: string) => void }) {
   // Sound effects play once, so only music and ambience can be a map's background.
   const tracks = allTracks.filter((t) => t.kind === 'music');
@@ -673,6 +733,7 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }:
       <label className="check"><input type="checkbox" checked={fogEnabled} onChange={(e) => setFog(e.target.checked)} />Fog of war: players see only cells you reveal</label>
       <label className="check"><input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />Line of sight: players see only what their tokens can see</label>
       <label className="check"><input type="checkbox" checked={dark} disabled={!vision} onChange={(e) => setDark(e.target.checked)} />Dark: tokens need light or darkvision to see</label>
+      {map && <FindWalls base={base} map={map} />}
       {parentId && <label className="check"><input type="checkbox" checked={nested} onChange={(e) => setNested(e.target.checked)} />Nest inside the current map</label>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row">

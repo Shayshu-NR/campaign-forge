@@ -1270,6 +1270,28 @@ export class Engine {
       case 'tile': return void await this.paintTiles(sys, map.id, action.value, area.cells);
       // The page is opened by whoever clicks the area's name; there is nothing for the server to do.
       case 'page': return;
+      case 'travel': {
+        // Floors of one place are maps of their own, and stairs carry a token from one to the next.
+        if (!token) throw new HttpError(400, 'Only a token can be taken to another map, so use "when a token enters"');
+        const [, name = '', atX, atY] = /^(.*?)(?:\s+at\s+(\d+)\s*,\s*(\d+))?$/i.exec(action.value.trim()) ?? [];
+        const dest = (await this.listMapsRaw(sys.campaignId)).find((m) => m.name.toLowerCase() === name.trim().toLowerCase());
+        if (!dest) throw new HttpError(400, `There is no map called "${name.trim()}"`);
+        if (dest.id === map.id) return;
+        const active = await this.activeMapId(sys.campaignId);
+        const wasVisible = this.tokenPublic(token, map, active);
+        const arrived: Token = { ...token, mapId: dest.id, x: Math.min(dest.cols - 1, atX === undefined ? token.x : Number(atX)), y: Math.min(dest.rows - 1, atY === undefined ? token.y : Number(atY)) };
+        await this.record(sys.campaignId, 'tokens', token.id);
+        await this.saveToken(arrived);
+        // When a player's character takes the stairs from the map on the table, the table follows it.
+        const owned = token.entityId ? !!(await this.db.get('SELECT owner_id FROM entities WHERE id = ?', [token.entityId]) as { owner_id: string | null } | undefined)?.owner_id : false;
+        if (owned && map.id === active) await this.updateCampaign(sys, { activeMapId: dest.id });
+        const left = await this.refreshVision(map);
+        const seen = await this.refreshVision(dest);
+        await this.emitToken(sys, 'token.updated', arrived, seen.map, wasVisible);
+        if (left.changed) await this.emitMap(sys, 'map.updated', left.map);
+        if (seen.changed) await this.emitMap(sys, 'map.updated', seen.map);
+        return;
+      }
       case 'command': {
         const [name = '', ...args] = action.value.trim().replace(/^!/, '').split(/\s+/);
         if (!name || !await this.commandHook?.(sys, name.toLowerCase(), args)) throw new HttpError(400, `No script provides the command "!${name}"`);

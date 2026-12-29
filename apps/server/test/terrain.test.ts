@@ -226,3 +226,29 @@ describe('areas', () => {
     expect(snap.maps[0].areas[0]).toMatchObject({ name: 'Lava pool', cells: ['2,2', '2,3'], actions: [{ on: 'enter', do: 'message', value: 'Ouch' }] });
   });
 });
+
+describe('stairs between maps', () => {
+  it('carries a token to another floor, and the table follows a player\'s character', async () => {
+    const { gm, player, base, map } = await table();
+    const upstairs = (await gm.call('POST', `${base}/maps`, { name: 'Upper floor', cols: 10, rows: 10 })).body;
+    const vex = (await player.call('POST', `${base}/entities`, { name: 'Vex', kind: 'character' })).body;
+    const token = (await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Vex', x: 1, y: 1, entityId: vex.id })).body;
+    const rat = (await gm.call('POST', `${base}/tokens`, { mapId: map.id, label: 'Rat', x: 6, y: 6 })).body;
+    const stairs = await gm.call('POST', `${base}/maps/${map.id}/areas`, { name: 'Stairs up', cells: [[3, 3]], trips: 'anyone', actions: [{ on: 'enter', do: 'travel', value: 'upper floor at 8, 2' }] });
+    expect(stairs.status).toBe(200);
+
+    // A monster takes the stairs: it changes map, the table stays.
+    await gm.call('PATCH', `${base}/tokens/${rat.id}`, { x: 3, y: 3 });
+    let snap = (await gm.call('GET', base)).body;
+    expect(snap.tokens.find((t: any) => t.id === rat.id)).toMatchObject({ mapId: upstairs.id, x: 8, y: 2 });
+    expect(snap.campaign.activeMapId).toBe(map.id);
+    expect((await player.call('GET', base)).body.tokens.map((t: any) => t.label)).toEqual(['Vex']);
+
+    // The player's character follows, and the players are shown the floor it arrived on.
+    await player.call('PATCH', `${base}/tokens/${token.id}`, { x: 3, y: 3 });
+    snap = (await player.call('GET', base)).body;
+    expect(snap.campaign.activeMapId).toBe(upstairs.id);
+    expect(snap.maps.map((m: any) => m.name)).toEqual(['Upper floor']);
+    expect(snap.tokens.map((t: any) => [t.label, t.x, t.y]).sort()).toEqual([['Rat', 8, 2], ['Vex', 8, 2]]);
+  });
+});

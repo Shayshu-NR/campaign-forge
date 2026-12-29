@@ -17,6 +17,10 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   game master fills in. Install, update, switch off or remove it per campaign, or pack your own
   campaign's scripts and sheets into one to share. Scripts can step into rolls, initiative, moves,
   rests and level-ups as well as damage. See [docs/mods.md](docs/mods.md).
+- **Maps from files and pictures**: import a Universal VTT file (.dd2vtt, .uvtt) for the picture,
+  grid and walls in one go, or let the app find the walls in any map picture. Stairs carry tokens
+  between the maps that make up one place's floors. Measure bursts, cones, lines and cubes and see
+  who stands in them.
 - **Tools for AI assistants**: an MCP endpoint lets an assistant read and run the campaign with
   one person's API key and exactly that person's permissions.
 - **A screen for the table, and the players' view**: open the display on a television for the map

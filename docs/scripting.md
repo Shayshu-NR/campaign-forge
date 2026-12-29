@@ -169,6 +169,10 @@ run one of your `command()`s. The script hears the event first, then the area's 
 Tiles come from the campaign's tile set (Settings). `maps.setTiles` takes a tile's name, so a
 script can close a door again, flood a room, or collapse a tunnel.
 
+An area's "Take the token to another map" action is how one place has several floors: make a map
+per floor, mark the stairs on each as an area, and name the other floor (`Upper floor at 8, 2`).
+A token that steps on it arrives there, and when it is a player's character the table follows.
+
 ### Abilities and animations
 
 A sheet's abilities are buttons on it. Clicking one raises `ability.used`, after the person has
