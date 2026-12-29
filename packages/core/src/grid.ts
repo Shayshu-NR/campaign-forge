@@ -129,3 +129,39 @@ export function partyVision(map: MapShape & Pick<GridMap, 'dark'>, viewers: Toke
   }
   return visible;
 }
+
+/** The shapes an effect can cover: everything within a distance, a cone, a line one cell wide, or a square. */
+export type TemplateShape = 'burst' | 'cone' | 'line' | 'cube';
+
+/**
+ * The cells an effect covers when it starts at `from` and reaches as far as `to`. A cell is
+ * covered when its centre is inside the shape. A burst uses the grid's own way of counting
+ * distance, so it agrees with the ruler; a cone is as wide at any point as it is long to there.
+ */
+export function templateCells(type: GridType, shape: TemplateShape, from: Cell, to: Cell, cols: number, rows: number): Cell[] {
+  const reach = cellDistance(type, from, to);
+  const a = cellCenter(type, from.x, from.y), b = cellCenter(type, to.x, to.y);
+  const length = Math.hypot(b.px - a.px, b.py - a.py);
+  if (!reach || !length) return shape === 'burst' ? [from] : [];
+  const ux = (b.px - a.px) / length, uy = (b.py - a.py) / length;
+  const out: Cell[] = [];
+  // A cube lies on the side of the origin the pointer is on, the origin at the middle of its near face.
+  const flat = Math.abs(ux) >= Math.abs(uy);
+  for (let y = Math.max(0, from.y - reach - 1); y <= Math.min(rows - 1, from.y + reach + 1); y++) {
+    for (let x = Math.max(0, from.x - reach - 1); x <= Math.min(cols - 1, from.x + reach + 1); x++) {
+      const c = cellCenter(type, x, y);
+      const dx = c.px - a.px, dy = c.py - a.py;
+      const along = dx * ux + dy * uy, across = Math.abs(dx * uy - dy * ux);
+      let inside: boolean;
+      if (shape === 'burst') inside = cellDistance(type, from, { x, y }) <= reach;
+      else if (shape === 'cone') inside = along > 0.01 && along <= length + 0.01 && across <= along / 2 + 0.01;
+      else if (shape === 'line') inside = along > 0.01 && along <= length + 0.01 && across < 0.5;
+      else {
+        const forward = flat ? dx * Math.sign(ux) : dy * Math.sign(uy), side = Math.abs(flat ? dy : dx);
+        inside = forward > 0.01 && forward <= reach + 0.01 && side < reach / 2 + (reach % 2 ? 0.01 : 0.51);
+      }
+      if (inside) out.push({ x, y });
+    }
+  }
+  return out;
+}

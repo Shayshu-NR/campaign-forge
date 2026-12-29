@@ -610,3 +610,5 @@ textarea.code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace
 .mod-make { flex-basis: 100%; border: 1px solid var(--rule); border-radius: 4px; padding: 14px 16px; }
 .mod-make fieldset { display: flex; flex-wrap: wrap; gap: 6px 18px; border: 1px solid var(--rule); border-radius: 4px; }
 label.button { flex: none; width: auto; display: inline-flex; align-items: center; border: 1px solid var(--ink); border-radius: 2px; padding: 6px 12px; cursor: pointer; }
+
+.ruler .effect { fill: color-mix(in srgb, var(--marker) 30%, transparent); stroke: var(--marker); stroke-width: 1.5; vector-effect: non-scaling-stroke; }

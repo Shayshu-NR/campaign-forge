@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
-import { areaCentre, resolveLink, boardSize, cellAt, cellCenter, cellDistance, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
+import { areaCentre, resolveLink, boardSize, cellAt, cellCenter, cellDistance, readUvtt, templateCells, type TemplateShape, cellKey, cellPath, type Drawing, type GridMap, type Token, type Track } from '@campaign-forge/core';
 import { api, uploadImage } from './api';
 import { AnimationLayer, setAim, useAim } from './Animations';
 import { useAction } from './App';
@@ -66,6 +66,7 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [paint, setPaint] = useState<Set<string> | null>(null);
   const paintFrom = useRef({ x: 0, y: 0 });
+  const [effect, setEffect] = useState<'distance' | TemplateShape>('distance');
   const [ruler, setRuler] = useState<{ from: { x: number; y: number }; to: { x: number; y: number }; live: boolean } | null>(null);
   const [shape, setShape] = useState<Drawing['kind']>('freehand');
   const [color, setColor] = useState('#f3a712');
@@ -251,6 +252,10 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
   const canErase = (d: Drawing) => isGm || d.authorId === snap.me.id;
   const rulerEnds = ruler && { a: cellCenter(type, ruler.from.x, ruler.from.y), b: cellCenter(type, ruler.to.x, ruler.to.y) };
   const steps = ruler ? cellDistance(type, ruler.from, ruler.to) : 0;
+  // An effect's footprint, and who stands in it.
+  const covered = ruler && effect !== 'distance' && map ? templateCells(type, effect, ruler.from, ruler.to, map.cols, map.rows) : null;
+  const coveredKeys = covered && new Set(covered.map((c) => cellKey(c.x, c.y)));
+  const caught = coveredKeys ? tokens.filter((t) => { for (let dy = 0; dy < t.size; dy++) for (let dx = 0; dx < t.size; dx++) if (coveredKeys.has(cellKey(t.x + dx, t.y + dy))) return true; return false; }) : [];
 
   return (
     <section className={`board-area ${display ? 'on-display' : ''}`}>
@@ -274,6 +279,15 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
             <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setRuler(null); }}>{t.label}</button>
           ))}
         </div>
+        {tool === 'measure' && (
+          <select value={effect} onChange={(e) => { setEffect(e.target.value as typeof effect); setRuler(null); }} aria-label="What to measure" title="Drag from where an effect starts to how far it reaches. The cells it covers light up, with who stands in them.">
+            <option value="distance">A distance</option>
+            <option value="burst">A burst around a point</option>
+            <option value="cone">A cone</option>
+            <option value="line">A line</option>
+            <option value="cube">A cube</option>
+          </select>
+        )}
         {tool === 'draw' && (
           <>
             <select value={shape} onChange={(e) => setShape(e.target.value as Drawing['kind'])} aria-label="Shape">
@@ -412,11 +426,17 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
           )}
           {rulerEnds && (
             <g className="ruler">
+              {covered && <path d={cellsPath(covered.map((c) => cellKey(c.x, c.y)))} className="effect" />}
               <line x1={rulerEnds.a.px} y1={rulerEnds.a.py} x2={rulerEnds.b.px} y2={rulerEnds.b.py} />
               <circle cx={rulerEnds.a.px} cy={rulerEnds.a.py} r="0.12" /><circle cx={rulerEnds.b.px} cy={rulerEnds.b.py} r="0.12" />
               <text x={rulerEnds.b.px} y={rulerEnds.b.py - 0.45} fontSize="0.42">
                 {Math.round(steps * map.cellUnits * 100) / 100} {map.unitName} ({steps} {steps === 1 ? 'cell' : 'cells'})
               </text>
+              {covered && (
+                <text x={rulerEnds.b.px} y={rulerEnds.b.py + 0.75} fontSize="0.36">
+                  {caught.length ? `Covers ${caught.map((t) => t.label).slice(0, 6).join(', ')}${caught.length > 6 ? ` and ${caught.length - 6} more` : ''}` : 'Nobody in it'}
+                </text>
+              )}
             </g>
           )}
           {/* The name of an area linked to a page opens that sheet. Drawn last, so nothing lies over the link. */}
@@ -582,6 +602,8 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }:
   const [view, setView] = useState<GridMap['view']>(map?.view ?? 'flat');
   const [ambience, setAmbience] = useState(map?.ambienceTrackId ?? '');
   const [nested, setNested] = useState(false);
+  const [imported, setImported] = useState('');
+  const [importedId, setImportedId] = useState('');
   const [saved, setSaved] = useState(false);
   const { error, busy, run } = useAction();
   const fields = { name, cols, rows, gridType, cellUnits, unitName, backgroundUrl: backgroundUrl || null, fogEnabled, vision, dark, gridShown, view: gridType === 'square' ? view : 'flat', ambienceTrackId: tracks.some((t) => t.id === ambience) ? ambience : null };
@@ -596,6 +618,34 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }:
       }
     }}>
       {first && <><h2>Put a map on the table</h2><p className="muted">A map is a grid. Add a background image if you have one, or draw walls on the blank grid.</p></>}
+      {!map && (
+        <div className="stack">
+          <label className="file-button">{busy ? 'Working…' : 'Import a map file (.dd2vtt, .uvtt)'}
+            <input type="file" accept=".dd2vtt,.uvtt,.df2vtt,application/json" disabled={busy} onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              let made = '';
+              setImported('');
+              run(async () => {
+                let read: ReturnType<typeof readUvtt>;
+                try { read = readUvtt(JSON.parse(await file.text())); } catch (err) { throw new Error(err instanceof SyntaxError ? 'That file could not be read as a Universal VTT map.' : (err as Error).message); }
+                let background: string | null = null;
+                if (read.image) {
+                  const bytes = Uint8Array.from(atob(read.image.base64), (c) => c.charCodeAt(0));
+                  background = await uploadImage(base, new File([bytes], `map.${read.image.mime.split('/')[1]}`, { type: read.image.mime }));
+                }
+                const created = await api('POST', `${base}/maps`, { ...fields, name: name.trim() || file.name.replace(/\.[^.]+$/, ''), cols: read.cols, rows: read.rows, gridType: 'square', view: 'flat', backgroundUrl: background, gridShown: !background, parentId: nested ? parentId : null });
+                made = created.id;
+                if (read.walls.length) await api('POST', `${base}/maps/${created.id}/cells`, { layer: 'walls', cells: read.walls.map((k) => k.split(',').map(Number)), on: true });
+                setImported(`${read.cols} by ${read.rows} cells, ${read.walls.length} wall cells.${read.thin ? ` ${read.thin} stretches of thin wall have floor on both sides and could not be shown: draw those with the Wall tool where they matter.` : ''}${read.doors ? ` The file marks ${read.doors} ${read.doors === 1 ? 'door' : 'doors'}; doorways are left open.` : ''}`);
+              }).then((ok) => { if (ok) setImportedId(made); });
+            }} />
+          </label>
+          <p className="muted">Map makers such as Dungeondraft export this: the picture, its grid and its walls in one file. Or set a map up by hand below.</p>
+          {imported && <p className="notice" role="status">{imported} <button type="button" onClick={() => onDone?.(importedId)}>Open the map</button></p>}
+        </div>
+      )}
       <label>Map name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Goblin cave" /></label>
       <h3>Grid</h3>
       <div className="row">
