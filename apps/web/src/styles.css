@@ -629,3 +629,12 @@ label.button { flex: none; width: auto; display: inline-flex; align-items: cente
   button, .button, select, input { min-height: 40px; }
   input[type=checkbox], input[type=radio], input[type=range], input[type=color] { min-height: 0; }
 }
+
+/* What mods add to the app */
+.mod-panel { padding: 14px 16px; border-bottom: 1px solid var(--rule); display: grid; gap: 8px; }
+.mod-panel h2 { margin: 0; }
+.mod-panel .notes > :first-child { margin-top: 0; }
+.mod-panel .notes > :last-child { margin-bottom: 0; }
+.mod-buttons { flex-wrap: wrap; gap: 6px; }
+.mod-sheet { display: grid; gap: 10px; }
+.mod-sheet .mod-panel { border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }

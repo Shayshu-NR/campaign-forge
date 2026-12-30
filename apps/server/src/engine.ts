@@ -652,6 +652,15 @@ export class Engine {
 
   // ---- entities -------------------------------------------------------------------------
 
+  /** A sheet by id, or by name when only one sheet has it. */
+  async entityByRef(ctx: Ctx, ref: string): Promise<Entity> {
+    const all = await this.listEntities(ctx);
+    const named = all.filter((e) => e.name.toLowerCase() === ref.trim().toLowerCase());
+    const found = all.find((e) => e.id === ref) ?? (named.length === 1 ? named[0] : undefined);
+    if (!found) throw new HttpError(named.length ? 400 : 404, named.length ? `${named.length} sheets are called "${ref}". Use the id of the one you mean.` : `There is no sheet "${ref}"`);
+    return found;
+  }
+
   private async entityRaw(ctx: Ctx, id: string): Promise<Entity> {
     const row = await this.db.get('SELECT * FROM entities WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
     const entity = row ? entityFromRow(row) : null;

@@ -103,11 +103,40 @@ function hall() {
         ],
       },
       {
+        id: 'area-stairs', name: '7. The stairs', color: '#5ec8d8', cells: block(15, 2, 16, 3), shown: true, clickable: false, reach: 0, trips: 'anyone',
+        actions: [
+          say('enter', 'Step 7. {token} climbs to the gallery. A place with several floors is one map per floor, and this area\'s action "Take the token to another map" is the staircase. When a player\'s character takes it, the table follows.'),
+          { on: 'enter', do: 'travel', value: 'The gallery at 2, 2', once: false },
+        ],
+      },
+      {
         id: 'area-vault', name: '6. The vault', color: '#9b8cff', cells: VAULT, shown: false, clickable: false, reach: 0, trips: 'anyone',
         actions: [
           { on: 'enter', do: 'reveal', value: '', once: true },
           say('enter', 'Step 6. The fog lifts. This map uses fog of war: players see only what has been revealed, by you with the Reveal tool or by an area like this one. That is the tour of the map. The guide pages in Sheets cover everything else, and "!reset" puts the hall back as it was.', true),
         ],
+      },
+    ],
+  };
+}
+
+/** The floor above the hall, reached by the stairs. */
+function gallery() {
+  const tiles: Record<string, string> = {};
+  for (let x = 0; x < 12; x++) { tiles[key(x, 0)] = 'wall'; tiles[key(x, 7)] = 'wall'; }
+  for (let y = 0; y < 8; y++) { tiles[key(0, y)] = 'wall'; tiles[key(11, y)] = 'wall'; }
+  return {
+    id: 'gallery', name: 'The gallery', parentId: 'hall', cols: 12, rows: 8, gridType: 'square', cellUnits: 5, unitName: 'ft',
+    backgroundUrl: null, fogEnabled: false, vision: false, dark: false, gridShown: true, view: 'flat', ambienceTrackId: 'track-hall',
+    revealed: [], walls: [], tiles,
+    drawings: [
+      { kind: 'text', points: [1.2, 1.6], color: '#ffd166', text: 'The gallery: try the Measure tool here' },
+      { kind: 'text', points: [5.2, 4.4], color: '#ffd166', text: 'Pick "A cone" and drag from Pip across the motes' },
+    ],
+    areas: [
+      {
+        id: 'area-down', name: 'Stairs down', color: '#5ec8d8', cells: block(1, 5, 2, 6), shown: true, clickable: false, reach: 0, trips: 'anyone',
+        actions: [{ on: 'enter', do: 'travel', value: 'The training hall at 14, 4', once: false }],
       },
     ],
   };
@@ -146,6 +175,8 @@ This campaign is a tutorial. Everything in it is ordinary campaign content, so y
 | [[The compendium]] | Ready-made monsters, spells, items and rules |
 | [[Sessions and time]] | Scheduling, recaps, the calendar, replay |
 | [[People and settings]] | Inviting players, roles, themes, API keys, files |
+| [[Mods]] | One-file bundles of house rules, with their own panels and buttons |
+| [[Beyond the table]] | Discord and Slack, AI assistants, a screen for the room, phones |
 
 ## Who is who
 
@@ -199,6 +230,14 @@ Everything said and rolled appears in the log for everyone.
 ## The party
 
 The Party panel lists each player and their character, and who is connected. Select a character to read their sheet beside the map without leaving the table.
+
+## Measuring an effect
+
+The **Measure** tool measures more than a distance. Choose a burst, a cone, a line or a cube beside it, then drag from where the effect starts to how far it reaches. The cells it covers light up and the map names who stands in them. Take [[Pip]] up the stairs (square 7) and try a cone across the motes in the gallery. Only you see what you measure.
+
+## Seeing what players see
+
+**View as a player** in the top bar shows you the campaign as a player would get it: hidden sheets, tokens and rolls are left out, and nothing can be changed until you switch back. **Display** opens only the map and the turn order in a new window, also as players see them, for a television or projector at the table. Both are covered in [[Beyond the table]].
 `),
   page('Building maps', `
 # Building maps
@@ -226,6 +265,17 @@ Three switches in Map settings decide what players see:
 ## Areas
 
 Choose the **Areas** tool and drag to mark out cells, then give the area a name and a list of actions under the map. Each action happens when a token walks in, walks out, or when someone clicks the area. Without code an area can write in the log, tell the game master, play music or a sound, play an animation, lift fog, change its tiles, or run a script command. See [[The training hall]] for six examples, and [[Scripts]] for areas that need more than that.
+
+## Maps from a file or a picture
+
+- **Add a map** takes a Universal VTT file (.dd2vtt or .uvtt), which map makers such as Dungeondraft export. The picture, the grid and the walls arrive together.
+- For any other picture, **Map settings** has "Walls from the picture": it walls off the cells that are mostly dark, which on most drawn maps is the rock and the walls. Check the result and tidy it with the Wall tools.
+
+Walls here are whole cells. A thin wall with floor on both sides has no cell to stand in, so the import tells you how many it left for you to place.
+
+## Floors
+
+A tower or a ship is one map per floor. Mark the stairs on each as an area and give it the action "Take the token to another map", with the other map's name and, if you like, where to arrive: \`The gallery at 2, 2\`. Square 7 in [[The training hall]] is such a staircase, and the gallery has one leading back down.
 `),
   page('Tokens and movement', `
 # Tokens and movement
@@ -322,6 +372,17 @@ Open the Scripts page and read the three tutorial scripts; each is short and com
 - Players can write scripts too. Theirs run with a player's permissions and need a game master's approval.
 - The file \`sdk/campaign-forge.d.ts\` in the project describes every function, for autocompletion in your own editor. \`docs/scripting.md\` is the full reference and \`examples/scripts\` has more to copy.
 - **Webhooks** in Settings send events to another service, and the HTTP API can do everything the app can. See [[People and settings]].
+
+## Changing an outcome before it happens
+
+Besides reacting to events, a game master's script can step in while something is being settled. \`damage(...)\` changes a hit, as the [[Straw padding]] does. \`rule(...)\` does the same for a roll, a fight's initiative, a token's move, a rest and a level-up: it can change the number, send a move elsewhere, or cancel with a reason the person is shown.
+
+\`\`\`ts
+rule('roll', (r) => r.add(1, 'Bless'), { entity: 'Pip', label: 'attack' });
+rule('move', (m) => { if (m.to.x === 9 && m.by.role !== 'gm') m.cancel('The portcullis is down'); });
+\`\`\`
+
+This campaign's mod uses one: see [[Mods]].
 `),
   page('Combat', `
 # Combat
@@ -345,6 +406,19 @@ That line is in the script "Tutorial: fire bolt", and the [[Training dummy]] car
 Scripts can run combat as well: stepping on the alarm plate in the hall starts a fight between [[Pip]] and the [[Sentry]], and scripts hear about every turn as it starts.
 
 **Simulate this fight** runs the fight many times in a copy of the campaign, scripts included, and reports how often each side wins. Nothing at the table changes.
+
+## Conditions that end by themselves
+
+Add a condition to a sheet and give it a number of rounds: it counts down as each round of a fight begins and removes itself, with a line in the log. [[Pip]] starts "steady" for three rounds, so start a fight and press Next a few times to watch it go. A sheet that is "concentrating" is told the save it needs whenever it takes damage, and loses concentration when it goes down.
+
+## How hard is this fight?
+
+An encounter block lists a fight's monsters, and a button brings them onto the map. When the monsters' sheets carry a challenge rating (\`cr\`) or experience (\`xp\`) and the players' characters a level, the block also rates the fight by the 2014 and the 2024 guidelines. This one pits three of the gallery's motes and the [[Sentry]] against [[Pip]]:
+
+\`\`\`encounter
+3 Mote
+Sentry
+\`\`\`
 `),
   page('The compendium', `
 # The compendium
@@ -369,6 +443,12 @@ The **Sessions** page is for planning. Give a session a date, and players say wh
 ## The calendar
 
 The campaign has its own clock, shown in the top bar. Game masters move it forward from there. Set up your world's months and weekdays in **Settings, Calendar**. Scripts hear when time passes, so a long rest can heal the party and torches can burn down.
+
+## Recaps that write themselves
+
+After a session ends, open it and press **Draft from what happened**. The draft is built from the log between the session's start and end: the fights and who hurt whom, quests, levels and loot, and the rolls worth remembering. Only what players saw goes in. Rewrite it into a story, save it, and **Post the recap** announces it, which is how it reaches a chat channel (see [[Beyond the table]]).
+
+A planned session with a time also announces itself once in the day before it starts, with who has yet to answer.
 `),
   page('People and settings', `
 # People and settings
@@ -396,6 +476,10 @@ Your account page has light, dark and medieval themes, and you can upload your o
 - **Export to file** in Settings saves the whole campaign as JSON. **Import from file** on your list of campaigns makes a new campaign from one.
 - An **API key** lets a program act as you. The HTTP API is described in \`docs/api.md\`.
 - The command line tool pulls a campaign into a folder of files and pushes your edits back, so a campaign can be kept in Git. See \`docs/cli.md\`.
+
+## More in Settings
+
+**Mods** installs and removes one-file bundles of house rules: see [[Mods]]. **Webhooks** sends events elsewhere, including to Discord and Slack, and **API keys** are what an AI assistant or a script of your own signs in with: see [[Beyond the table]].
 `),
   page('Quests, levels and treasure', `
 # Quests, levels and treasure
@@ -428,6 +512,55 @@ The **Party treasury** on the Quests page holds shared coins and finds. Anyone p
 ## From a script
 
 Scripts can do all of it: \`quests.objective('Finish the tour', 'Walk the hall', true)\`, \`party.xp(300)\`, \`party.loot({ coins: { gp: 20 }, items: ['Brass key'] })\`, \`entities.levelUp(id, 'Mage')\`. They also hear \`quest.completed\`, \`entity.leveled\` and \`entity.rested\`.
+`),
+  page('Mods', `
+# Mods
+
+A mod is one file that changes how a campaign plays. It can carry scripts (house rules, commands), sheets (classes, items, monsters, pages), sheet templates, settings its author leaves for you to fill in, and **panels and buttons** that appear in the app. This campaign has one installed, called "Table tools". Open **Settings** and scroll to **Mods** to see it, change its settings, switch it off or remove it.
+
+## What Table tools adds
+
+- **A panel beside the map**, "Weather", which everyone sees. Its button "Look at the sky" says what the weather is. As game master you also have "Change the weather" under Shortcuts: it picks a new sky from the list in the mod's settings and rewrites the panel for everyone.
+- **A button on every character sheet**, "Inspire". Press it on [[Pip]]: a panel appears on that sheet saying Pip is inspired, with a button to spend it. While inspired, Pip's next roll gets the bonus set in the mod's settings, and the log says why.
+- **A rule**: the bonus above is a \`rule('roll', ...)\` in the mod's script, the same hook any script can use.
+
+## How it is made
+
+A mod file lists its panels and buttons. A button names a command from one of the mod's scripts; pressing it runs that command as whoever pressed it. On a sheet, the sheet's id is passed along. A script fills a panel with \`panels.set(id, { title, body, buttons })\`, for everyone or for one sheet. The text is Markdown, so it can link to sheets and hold tables.
+
+\`\`\`json
+{
+  "panels": [{ "id": "weather", "title": "Weather", "body": "Clear skies.", "buttons": [{ "label": "Look at the sky", "command": "sky" }] }],
+  "buttons": [{ "label": "Inspire", "command": "inspire", "where": "sheet", "kinds": ["character"] }]
+}
+\`\`\`
+
+Open **Scripts** to read "Table tools: Weather" and "Table tools: Inspiration". To make a mod of your own, Settings, Mods, "Make a mod from this campaign" packs the scripts and sheets you tick into a file. A mod's scripts act with a game master's authority, so install only mods you trust or have read.
+`),
+  page('Beyond the table', `
+# Beyond the table
+
+## A screen for the room
+
+**Display** in the top bar opens the map and the turn order with nothing else, showing only what players may see. Put that window on a television or a projector when you play in person. The last roll appears large at the bottom for a few seconds.
+
+**View as a player** switches your own view to what players get, anywhere in the app, so you can check that a secret is still a secret.
+
+## Phones
+
+Players can follow along on a phone: the page becomes one column, with the map on top and their character, the quests, the turn order and the log below it.
+
+## Discord and Slack
+
+In **Settings**, **Webhooks**, paste the address of a Discord or Slack webhook. Rolls, chat, quests, level-ups, a reminder the day before each planned session and the recaps you post arrive in that channel as ordinary messages. Choose "what players can see" for a channel players read.
+
+## AI assistants
+
+The server speaks the Model Context Protocol at \`/mcp\`, so an assistant such as Claude can read and run a campaign: look up sheets, roll, move tokens, tick quest objectives, and turn a session's log into a recap. It signs in with one of your **API keys** (Settings) and can do exactly what you can, no more. A player's assistant cannot read your notes.
+
+## Your own tools
+
+Everything the app does goes through an HTTP and WebSocket API that your own programs can use with the same keys. The command line tool pulls a campaign into files and pushes changes back.
 `),
 ];
 
@@ -473,6 +606,8 @@ const SHEETS = [
       level: 3, role: 'Mage', hp: 18, hp_max: 24, gp: 5,
       paths: [{ name: 'Mage', level: 3 }],
       resources: [{ name: 'Second wind', max: 2, spent: 0, per: 'short' }],
+      // "steady" ends by itself after three rounds of a fight; see the Combat page.
+      conditions: ['steady'], condition_rounds: { steady: 3 },
       features: [{ name: 'Spark', text: 'You can light a candle by looking at it.', source: 'Mage 1' }, { name: 'Bookish', text: 'You read twice as fast as anyone you know.', source: 'Mage 2' }], gear: '- A battered staff\n- **Three** fire bolt scrolls\n- A map of the hall',
       abilities: [
         { name: 'Fire bolt', description: 'Pick a place on the map. Whatever stands there takes the roll as fire damage.', target: 'cell', animation: 'Fireball', roll: '2d6', effect: 'damage', damageType: 'fire' },
@@ -490,7 +625,11 @@ const SHEETS = [
     body: 'An item is a sheet like any other. Whoever has this one in use takes 2 less from every hit, because the script "Tutorial: fire bolt" has a damage handler written for it. Untick "In use" on the [[Training dummy]] and hit it again to see the difference.',
   },
   {
-    id: 'sentry', kind: 'monster', name: 'Sentry', visibility: 'gm', gmData: { tactics: 'Hops toward whoever trips the alarm.' }, data: { hp: 12, hp_max: 12 },
+    id: 'mote', kind: 'monster', name: 'Mote', visibility: 'party', gmData: {}, data: { hp: 4, hp_max: 4, cr: '1/4' },
+    body: 'A speck of loose magic that drifts about [[The training hall]]\'s gallery. Its sheet carries a challenge rating (the "cr" field), which is how an encounter on a page can say how hard it is.',
+  },
+  {
+    id: 'sentry', kind: 'monster', name: 'Sentry', visibility: 'gm', gmData: { tactics: 'Hops toward whoever trips the alarm.' }, data: { hp: 12, hp_max: 12, cr: 1 },
     body: 'Only game masters can see this sheet. It guards the alarm plate in [[The training hall]].',
   },
 ];
@@ -554,7 +693,7 @@ area('4. The alarm plate', {
     source: `// Commands are typed in the log with an exclamation mark: !tour, !reset.
 
 command('tour', () => {
-  chat.send('The tour: 1. Start here. 2. The shrine. 3. The range. 4. The alarm plate. 5. The locked door. 6. The vault. Drag Pip onto each in turn, and read "Start here" in Sheets.');
+  chat.send('The tour: 1. Start here. 2. The shrine. 3. The range. 4. The alarm plate. 5. The locked door. 6. The vault. 7. The stairs. Drag Pip onto each in turn, and read "Start here" in Sheets.');
 });
 
 // Where everyone stands at the start. state remembers values between runs; here it is not needed.
@@ -562,14 +701,21 @@ const places: Record<string, [number, number]> = { Pip: [2, 6], 'Training dummy'
 
 command('reset', (_args, ctx) => {
   if (ctx.role !== 'gm') return chat.send('Only a game master can reset the hall.');
-  const map = maps.active();
+  const map = maps.list().find((m) => m.name === 'The training hall');
   if (!map) return;
   if (combat.get().active) combat.end();
-  audio.ambience();
-  for (const token of tokens.list(map.id)) {
+  for (const token of tokens.list()) {
     const place = places[token.label];
-    if (place) tokens.move(token.id, place[0], place[1]);
+    if (!place) continue;
+    if (token.mapId === map.id) tokens.move(token.id, place[0], place[1]);
+    else {
+      // It took the stairs. A token cannot be carried between maps by hand, so it is made again downstairs.
+      tokens.remove(token.id);
+      tokens.create({ mapId: map.id, entityId: token.entityId, label: token.label, x: place[0], y: place[1], color: token.color, motion: token.motion });
+    }
   }
+  if (maps.active()?.id !== map.id) campaign.setActiveMap(map.id);
+  audio.ambience();
   // Shut the door, cover the vault, and let the once-only actions happen again.
   const door = maps.area(map.id, '5. The locked door');
   const vault = maps.area(map.id, '6. The vault');
@@ -597,7 +743,7 @@ export function tutorialCampaign() {
     sessions: [{
       title: 'Session zero: learn the table', scheduledAt: null, status: 'planned',
       recap: 'Recaps are for everyone. Write what happened after you play; Markdown works here too.',
-      gmNotes: '## A checklist for the tour\n\n1. Walk Pip through the six squares on the map.\n2. Use both abilities on Pip\'s sheet.\n3. Read one of the tutorial scripts and change a line.\n4. Add a monster from the Compendium and put its token on the map.\n5. Open Map settings and turn on line of sight.\n6. Invite a second account and make it the owner of a sheet.\n\nThese notes are only for game masters.',
+      gmNotes: '## A checklist for the tour\n\n1. Walk Pip through the seven squares on the map.\n2. Use both abilities on Pip\'s sheet.\n3. Read one of the tutorial scripts and change a line.\n4. Add a monster from the Compendium and put its token on the map.\n5. Open Map settings and turn on line of sight.\n6. Invite a second account and make it the owner of a sheet.\n\nThese notes are only for game masters.',
     }],
     templates: [
       { kind: 'character', name: 'Character', fields: CHARACTER_FIELDS },
@@ -631,13 +777,94 @@ export function tutorialCampaign() {
       { id: 'track-alarm', name: 'Alarm', kind: 'effect', volume: 0.7, loop: false },
     ] as Record<string, unknown>[],
     entities: [...GUIDE, ...SHEETS],
-    maps: [hall()],
+    maps: [hall(), gallery()],
     tokens: [
       { id: 't-pip', mapId: 'hall', entityId: 'pip', label: 'Pip', x: 2, y: 6, size: 1, color: '#3b82c4', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0 },
       { id: 't-dummy', mapId: 'hall', entityId: 'dummy', label: 'Training dummy', x: 10, y: 10, size: 1, color: '#b08d57', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'none' } },
       { id: 't-sentry', mapId: 'hall', entityId: 'sentry', label: 'Sentry', x: 17, y: 11, size: 1, color: '#c0392b', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'hop', speed: 5 } },
+      { id: 't-mote-1', mapId: 'gallery', entityId: 'mote', label: 'Mote', x: 6, y: 2, size: 1, color: '#e9c46a', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0 },
+      { id: 't-mote-2', mapId: 'gallery', entityId: 'mote', label: 'Mote', x: 7, y: 3, size: 1, color: '#e9c46a', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0 },
+      { id: 't-mote-3', mapId: 'gallery', entityId: 'mote', label: 'Mote', x: 8, y: 5, size: 1, color: '#e9c46a', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0 },
       { id: 't-wisp', mapId: 'hall', entityId: null, label: 'Wisp', x: 23, y: 4, size: 1, color: '#9b8cff', hidden: false, imageUrl: null, sight: 0, light: 0, darkvision: 0, motion: { style: 'blink', speed: 4 } },
     ],
     scripts: SCRIPTS.map((s) => ({ ...s, enabled: true, runAs: 'gm', status: 'approved' })),
+  };
+}
+
+/** The mod the tutorial installs: a panel beside the map, a button on character sheets, and a rule behind them. */
+export function tutorialMod() {
+  return {
+    format: 'campaign-forge-mod', id: 'table-tools', name: 'Table tools', version: '1.0.0', author: 'Campaign Forge',
+    description: 'Shows what a mod can add: a weather panel beside the map, an Inspire button on character sheets, and a rule that makes inspiration count.',
+    settings: [
+      { key: 'skies', label: 'Kinds of weather', type: 'text', default: 'Clear skies, Light rain, Thick fog, A howling gale', help: 'Separated by commas. "Change the weather" picks one of these.' },
+      { key: 'bonus', label: 'Bonus an inspired character adds to its next roll', type: 'number', default: 2 },
+    ],
+    panels: [
+      { id: 'weather', title: 'Weather', where: 'table', for: 'everyone', body: 'Clear skies.\n\nThis panel comes from the mod "Table tools". The page [[Mods]] explains how.', buttons: [{ label: 'Look at the sky', command: 'sky' }] },
+      { id: 'inspiration', title: 'Inspiration', where: 'sheet', kinds: ['character'], for: 'everyone', body: '' },
+    ],
+    buttons: [
+      { label: 'Change the weather', command: 'weather', where: 'table', for: 'gm' },
+      { label: 'Inspire', command: 'inspire', where: 'sheet', kinds: ['character'], for: 'everyone' },
+    ],
+    scripts: [
+      {
+        name: 'Weather',
+        source: `// The panel "weather" is declared in the mod file. This script decides what it says.
+const skies = () => String(settings.get('skies') || 'Clear skies').split(',').map((s) => s.trim()).filter(Boolean);
+
+command('weather', (_args, ctx) => {
+  if (ctx.role !== 'gm') return chat.send('Only the game master changes the weather.');
+  // Never the weather it already is.
+  const now = state.get('sky') || skies()[0];
+  const options = skies().filter((s) => s !== now);
+  const sky = options[roll('1d' + Math.max(1, options.length), { silent: true }).total - 1] || skies()[0];
+  state.set('sky', sky);
+  panels.set('weather', { body: sky + '.\\n\\nThis panel comes from the mod "Table tools". The page [[Mods]] explains how.' });
+  chat.send('The weather turns: ' + sky.toLowerCase() + '.');
+});
+
+command('sky', (_args, ctx) => {
+  chat.send(ctx.user.name + ' looks up: ' + String(state.get('sky') || skies()[0]).toLowerCase() + '.');
+});
+`,
+      },
+      {
+        name: 'Inspiration',
+        source: `// The "Inspire" button sits on character sheets, so the sheet's id arrives as the last argument.
+const inspired = () => state.get<string[]>('inspired') || [];
+
+command('inspire', (args) => {
+  const sheet = entities.get(args[args.length - 1]);
+  if (!inspired().includes(sheet.id)) state.set('inspired', [...inspired(), sheet.id]);
+  panels.set('inspiration', {
+    body: '**' + sheet.name + ' is inspired.** The next roll made from this sheet gets +' + (Number(settings.get('bonus')) || 0) + '.',
+    buttons: [{ label: 'Let it go', command: 'uninspire' }],
+  }, { sheet: sheet.id });
+  chat.send(sheet.name + ' is inspired.');
+});
+
+command('uninspire', (args) => {
+  const id = args[args.length - 1];
+  state.set('inspired', inspired().filter((x) => x !== id));
+  panels.clear('inspiration', { sheet: id });
+});
+
+// A rule steps in before a roll is logged. Spending the inspiration is left to the event below,
+// because a rule may only change the thing it was asked about.
+rule('roll', (r) => {
+  if (r.sheet && inspired().includes(r.sheet.id)) r.add(Number(settings.get('bonus')) || 0, 'Inspiration');
+});
+
+on('dice.rolled', (e) => {
+  const spent = (e.payload.notes || []).some((n) => n.text === 'Inspiration');
+  if (!spent) return;
+  for (const id of inspired()) panels.clear('inspiration', { sheet: id });
+  state.set('inspired', []);
+});
+`,
+      },
+    ],
   };
 }

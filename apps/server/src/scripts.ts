@@ -81,6 +81,8 @@ export class ScriptRunner {
 
   /** Set by the mods module: what a mod's script reads with settings.get(key). */
   modSetting: ((modRowId: string, key: string) => Promise<unknown>) | null = null;
+  /** Set by the mods module: a mod's script writing to one of its panels. */
+  modPanel: ((ctx: Ctx, modRowId: string, input: { id?: unknown; content?: unknown; sheet?: unknown }) => Promise<void>) | null = null;
 
   async create(ctx: Ctx, input: any, modId: string | null = null): Promise<ScriptInfo> {
     if (ctx.role === 'spectator') throw new HttpError(403, 'Spectators cannot use scripts');
@@ -378,6 +380,10 @@ export class ScriptRunner {
         return await e.dealDamage(ctx, { target: target.id, amount: a.amount, heal: a.heal, type: o.type, sourceId: find(o.source)?.id, ability: o.ability });
       }
       case 'settings.get': return script.modId && this.modSetting ? this.modSetting(script.modId, String(a.key)) : null;
+      case 'panels.set': {
+        if (!script.modId || !this.modPanel) throw new Error('Only a script that came with a mod has panels');
+        return this.modPanel(ctx, script.modId, a);
+      }
       case 'state.get': {
         const row = await this.db.get('SELECT value FROM script_state WHERE script_id = ? AND key = ?', [script.id, String(a.key)]) as { value: string } | undefined;
         return row ? JSON.parse(row.value) : null;

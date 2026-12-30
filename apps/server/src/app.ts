@@ -4,7 +4,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { User } from '@campaign-forge/core';
 import { Assets, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES } from './assets.js';
-import { TUTORIAL_SOUNDS, tutorialCampaign } from './tutorial.js';
+import { TUTORIAL_SOUNDS, tutorialCampaign, tutorialMod } from './tutorial.js';
 import { Auth } from './auth.js';
 import { Compendium, MAX_PACK_BYTES, requireAdmin } from './compendium.js';
 import { registerMcp } from './mcp.js';
@@ -155,6 +155,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
     const ctx = await engine.ctxForUser(campaign.id, u);
     const hero = (await engine.listEntities(ctx)).find((e) => e.name === 'Pip');
     if (hero) await engine.updateEntity(ctx, hero.id, { ownerId: u.id });
+    // Its mod is installed like any other, so it can be read, changed and removed under Settings.
+    await engine.locked(campaign.id, () => mods.install(ctx, tutorialMod()));
     return campaign;
   });
   // A file may carry its pictures and sounds. They are uploaded afresh, and every mention of an old file id in the rest of the file is pointed at the new one.
@@ -227,6 +229,8 @@ export async function buildApp(options: AppOptions): Promise<App> {
   // ---- mods ----
   app.get('/api/campaigns/:cid/mods', inCampaign((ctx) => mods.list(ctx)));
   app.post('/api/campaigns/:cid/mods', { bodyLimit: MAX_MOD_BYTES }, inCampaign((ctx, req) => mods.install(ctx, body(req))));
+  app.get('/api/campaigns/:cid/mods/ui', inCampaign((ctx) => mods.ui(ctx)));
+  app.post('/api/campaigns/:cid/mods/:id/press', inCampaign((ctx, req) => mods.press(ctx, p(req).id, body(req))));
   app.post('/api/campaigns/:cid/mods/build', inCampaign((ctx, req) => mods.build(ctx, body(req))));
   app.patch('/api/campaigns/:cid/mods/:id', inCampaign((ctx, req) => mods.update(ctx, p(req).id, body(req))));
   app.delete('/api/campaigns/:cid/mods/:id', inCampaign((ctx, req) => mods.remove(ctx, p(req).id, q(req).sheets === 'true')));

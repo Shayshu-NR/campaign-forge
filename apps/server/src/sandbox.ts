@@ -193,6 +193,11 @@ const PRELUDE = `
     state: { get: (key) => call('state.get', { key }), set: (key, value) => call('state.set', { key, value }) },
     // What the game master chose for this script's mod. Null in a script that is not part of one.
     settings: { get: (key) => call('settings.get', { key }) },
+    // The panels this script's mod declared. Content is { title, body, buttons } or just Markdown text.
+    panels: {
+      set: (id, content, options) => call('panels.set', { id, content, sheet: options && options.sheet }),
+      clear: (id, options) => call('panels.set', { id, content: null, sheet: options && options.sheet }),
+    },
   };
   Object.assign(globalThis, api);
   globalThis.console = { log: api.log, info: api.log, warn: api.log, error: api.log };

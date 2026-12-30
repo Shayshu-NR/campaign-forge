@@ -377,6 +377,23 @@ declare function rule(name: 'levelup', handler: (levelUp: LevelUpRule) => void, 
 /** What the game master chose for the mod this script came with. Null for unknown keys and in scripts outside a mod. */
 declare const settings: { get<T extends Json = Json>(key: string): T | null };
 
+/** A button in a panel: pressing it runs a chat command as whoever pressed it. */
+interface PanelButton { label: string; command: string; args?: string[]; confirm?: string }
+/** What a panel shows. Only the parts given are changed. The body is Markdown. */
+interface PanelContent { title?: string; body?: string; buttons?: PanelButton[] }
+/**
+ * The panels this script's mod declared in its file. Only scripts that came with a mod have any.
+ *
+ *     panels.set('weather', 'Rain.');
+ *     panels.set('inspiration', { body: 'Inspired.' }, { sheet: sheetId });
+ */
+declare const panels: {
+  /** Rewrites a panel for everyone, or as it reads on one sheet (by id or name). */
+  set(id: string, content: PanelContent | string, options?: { sheet?: string }): void;
+  /** Puts a panel back to what the mod file says, or to its general text on one sheet. */
+  clear(id: string, options?: { sheet?: string }): void;
+};
+
 interface AbilityUse {
   /** What the ability's roll did, when it is set to damage or healing. Only in the result of entities.use. */
   hits?: DamageDealt[];

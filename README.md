@@ -14,7 +14,7 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   recap from what the log recorded. Point a webhook at Discord or Slack and rolls, quests, recaps
   and a reminder the day before each session arrive there as readable messages.
 - **Mods**: one file bundles house rules, commands, classes, items and pages, with settings the
-  game master fills in. Install, update, switch off or remove it per campaign, or pack your own
+  game master fills in and its own panels and buttons beside the map and on sheets. Install, update, switch off or remove it per campaign, or pack your own
   campaign's scripts and sheets into one to share. Scripts can step into rolls, initiative, moves,
   rests and level-ups as well as damage. See [docs/mods.md](docs/mods.md).
 - **Maps from files and pictures**: import a Universal VTT file (.dd2vtt, .uvtt) for the picture,

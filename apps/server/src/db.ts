@@ -354,6 +354,11 @@ const MIGRATIONS: string[] = [
   );
   ALTER TABLE scripts ADD COLUMN mod_id TEXT;
   `,
+  // 19: the panels and buttons a mod adds to the app, and what its scripts last put in the panels
+  `
+  ALTER TABLE mods ADD COLUMN ui TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE mods ADD COLUMN panel_state TEXT NOT NULL DEFAULT '{}';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

@@ -21,6 +21,40 @@ export interface ModSetting {
   default: Json;
   help?: string;
 }
+/** A button that runs one of the campaign's script commands when pressed. */
+export interface ModButton {
+  label: string;
+  /** The command, as typed after "!" in the log. */
+  command: string;
+  args: string[];
+  /** Asked before the command runs, for buttons that should not be pressed by accident. */
+  confirm?: string;
+}
+/** Where a panel or button appears, and for whom. */
+export interface ModPlace {
+  /** "table": beside the map. "sheet": on sheets, where the sheet's id is added to the command's arguments. */
+  where: 'table' | 'sheet';
+  for: 'everyone' | 'gm';
+  /** For "sheet": only on sheets of these kinds. Empty for all. */
+  kinds: string[];
+}
+export interface ModPanel extends ModPlace {
+  id: string;
+  title: string;
+  /** Markdown, shown until a script puts something else there. */
+  body: string;
+  buttons: ModButton[];
+}
+export interface ModUi { panels: ModPanel[]; buttons: (ModButton & ModPlace)[] }
+/** What a script puts in a panel. */
+export interface PanelContent { title?: string; body?: string; buttons?: ModButton[] }
+
+/** What the app draws for one person: every enabled mod's panels and buttons that are meant for them. */
+export interface UiForMember {
+  panels: { mod: string; modName: string; id: string; where: 'table' | 'sheet'; kinds: string[]; title: string; body: string; buttons: { label: string; confirm?: string }[]; sheets: Record<string, { title: string; body: string; buttons: { label: string; confirm?: string }[] }> }[];
+  buttons: { mod: string; modName: string; index: number; where: 'table' | 'sheet'; kinds: string[]; label: string; confirm?: string }[];
+}
+
 export interface ModFile {
   format: typeof MOD_FORMAT;
   /** Stays the same across versions: it is how an update finds what it replaces. */
@@ -35,6 +69,8 @@ export interface ModFile {
   scripts?: { name: string; source: string }[];
   sheets?: { name: string; kind?: string; data?: Record<string, Json>; body?: string; visibility?: 'gm' | 'party' }[];
   templates?: { kind: string; name?: string; fields: unknown[] }[];
+  panels?: ModPanel[];
+  buttons?: (ModButton & ModPlace)[];
 }
 export interface InstalledMod {
   id: string;
@@ -46,6 +82,9 @@ export interface InstalledMod {
   enabled: boolean;
   settings: ModSetting[];
   values: Record<string, Json>;
+  /** How many panels and buttons it adds to the app. */
+  panels: number;
+  buttons: number;
   /** What it brought: its scripts by name and whether each compiles, and how many sheets and templates. */
   scripts: { id: string; name: string; error: string | null }[];
   sheets: number;
@@ -55,6 +94,37 @@ export interface InstalledMod {
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{1,59}$/;
+
+function button(raw: unknown, name: string): ModButton {
+  const b = obj(raw, name);
+  const args = b.args === undefined ? [] : b.args;
+  if (!Array.isArray(args) || args.length > 10) throw new HttpError(400, `"${name}.args" must be a list of at most 10`);
+  return {
+    label: str(b.label, `${name}.label`, 40), command: str(b.command, `${name}.command`, 80).replace(/^!/, '').toLowerCase(),
+    args: args.map((a) => str(String(a), 'argument', 200, 0)), ...(b.confirm ? { confirm: str(b.confirm, 'confirm', 200) } : {}),
+  };
+}
+function buttons(raw: unknown, name: string): ModButton[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 12) throw new HttpError(400, `"${name}" must be a list of at most 12 buttons`);
+  return raw.map((b, i) => button(b, `${name}[${i}]`));
+}
+function place(raw: Record<string, any>, name: string): ModPlace {
+  if (raw.where !== undefined && raw.where !== 'table' && raw.where !== 'sheet') throw new HttpError(400, `"${name}.where" is "table" or "sheet"`);
+  if (raw.for !== undefined && raw.for !== 'everyone' && raw.for !== 'gm') throw new HttpError(400, `"${name}.for" is "everyone" or "gm"`);
+  const kinds = raw.kinds === undefined ? [] : raw.kinds;
+  if (!Array.isArray(kinds) || kinds.length > 20) throw new HttpError(400, `"${name}.kinds" must be a list of at most 20 kinds of sheet`);
+  return { where: raw.where ?? 'table', for: raw.for ?? 'everyone', kinds: kinds.map((k) => str(k, 'kind', 40).toLowerCase()) };
+}
+/** What a script may put in a panel, checked. */
+export function panelContent(raw: unknown): PanelContent {
+  const c = typeof raw === 'string' ? { body: raw } : obj(raw, 'content');
+  return {
+    ...(c.title !== undefined ? { title: str(c.title, 'title', 60) } : {}),
+    ...(c.body !== undefined ? { body: str(String(c.body), 'body', 20_000, 0) } : {}),
+    ...(c.buttons !== undefined ? { buttons: buttons(c.buttons, 'buttons') } : {}),
+  };
+}
 
 /** Checks a mod file and returns it in a known shape, or says what is wrong with it. */
 export function readMod(input: unknown): ModFile {
@@ -92,7 +162,16 @@ export function readMod(input: unknown): ModFile {
     const t = obj(raw, `templates[${i}]`);
     return { kind: str(t.kind, 'kind', 40).toLowerCase(), name: t.name === undefined ? undefined : str(t.name, 'name', 80), fields: list(t.fields, 'fields', 200) };
   });
+  const panels = list(m.panels, 'panels', 12).map((raw, i): ModPanel => {
+    const p = obj(raw, `panels[${i}]`);
+    const pid = str(p.id, `panels[${i}].id`, 40);
+    if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(pid)) throw new HttpError(400, `The panel id "${pid}" must be letters, digits, hyphens and underscores`);
+    return { id: pid, title: str(p.title ?? pid, 'title', 60), body: p.body === undefined ? '' : str(p.body, 'body', 20_000, 0), buttons: buttons(p.buttons, `panels[${i}].buttons`), ...place(p, `panels[${i}]`) };
+  });
+  if (new Set(panels.map((p) => p.id)).size !== panels.length) throw new HttpError(400, 'Two panels share an id');
+  const loose = list(m.buttons, 'buttons', 24).map((raw, i) => ({ ...button(raw, `buttons[${i}]`), ...place(obj(raw, `buttons[${i}]`), `buttons[${i}]`) }));
   return {
+    panels, buttons: loose,
     format: MOD_FORMAT, id, name: str(m.name, 'name', 80), version: str(m.version ?? '1.0.0', 'version', 30),
     description: m.description ? str(m.description, 'description', 2000) : '', author: m.author ? str(m.author, 'author', 80) : '',
     requires: list(m.requires, 'requires', 20).map((r) => str(r, 'requires', 60).toLowerCase()),
@@ -111,6 +190,7 @@ function settingValue(s: ModSetting, v: unknown): Json {
 export class Mods {
   constructor(private engine: Engine, private scripts: ScriptRunner) {
     scripts.modSetting = (modRowId, key) => this.setting(modRowId, key);
+    scripts.modPanel = (ctx, modRowId, input) => this.setPanel(ctx, modRowId, input);
   }
   private get db() { return this.engine.db; }
   private gm(ctx: Ctx) {
@@ -125,6 +205,7 @@ export class Mods {
     return {
       id: row.id, modId: row.mod_id, name: row.name, version: row.version, description: row.description, author: row.author, enabled: !!row.enabled,
       settings, values: Object.fromEntries(settings.map((s) => [s.key, stored[s.key] ?? s.default])),
+      panels: (JSON.parse(row.ui || '{}') as Partial<ModUi>).panels?.length ?? 0, buttons: (JSON.parse(row.ui || '{}') as Partial<ModUi>).buttons?.length ?? 0,
       scripts, sheets: made.sheets.length, templates: made.templates.length, installedAt: Number(row.installed_at), updatedAt: Number(row.updated_at),
     };
   }
@@ -196,7 +277,11 @@ export class Mods {
       made.sheets.push(e.id);
       sheets++;
     }
-    await this.db.run('UPDATE mods SET made = ? WHERE id = ?', [JSON.stringify(made), id]);
+    // Panels the new version no longer has take what scripts put in them along.
+    const ui: ModUi = { panels: mod.panels ?? [], buttons: mod.buttons ?? [] };
+    const state = Object.fromEntries(Object.entries(before ? JSON.parse(before.panel_state || '{}') as Record<string, PanelContent> : {}).filter(([k]) => ui.panels.some((p) => p.id === k.split('@')[0])));
+    await this.db.run('UPDATE mods SET made = ?, ui = ?, panel_state = ? WHERE id = ?', [JSON.stringify(made), JSON.stringify(ui), JSON.stringify(state), id]);
+    await this.changed(ctx);
     const described = await this.describe(await this.row(ctx, id));
     await this.engine.emit(ctx, before ? 'mod.updated' : 'mod.installed', { mod: { id, modId: mod.id, name: mod.name, version: mod.version } }, { audience: 'gm' });
     return { ...described, added: { scripts: (mod.scripts ?? []).length, sheets, templates: (mod.templates ?? []).length }, updated: !!before, skipped: skipped.slice(0, 50) };
@@ -220,6 +305,7 @@ export class Mods {
     if (patch.enabled !== undefined) {
       await this.db.run('UPDATE mods SET enabled = ?, updated_at = ? WHERE id = ?', [patch.enabled ? 1 : 0, Date.now(), id]);
       for (const s of await this.db.all('SELECT id FROM scripts WHERE mod_id = ?', [id]) as { id: string }[]) await this.scripts.update(ctx, s.id, { enabled: !!patch.enabled });
+      await this.changed(ctx);
     }
     return this.describe(await this.row(ctx, id));
   }
@@ -239,8 +325,76 @@ export class Mods {
       }
     }
     await this.db.run('DELETE FROM mods WHERE id = ?', [id]);
+    await this.changed(ctx);
     await this.engine.emit(ctx, 'mod.removed', { mod: { id, modId: row.mod_id, name: row.name } }, { audience: 'gm' });
     return { removed: { scripts: scripts.length, sheets } };
+  }
+
+  // ---- panels and buttons ---------------------------------------------------------------
+
+  /** Tells everyone's app that what mods show has changed. It says nothing else, so it is safe for all to hear. */
+  private async changed(ctx: Ctx) {
+    await this.engine.emit(ctx, 'mod.ui', {});
+  }
+
+  /** The panels and buttons of enabled mods, as one member should see them. */
+  async ui(ctx: Ctx): Promise<UiForMember> {
+    const rows = await this.db.all('SELECT id, name, ui, panel_state FROM mods WHERE campaign_id = ? AND enabled = 1 ORDER BY name', [ctx.campaignId]) as { id: string; name: string; ui: string; panel_state: string }[];
+    const out: UiForMember = { panels: [], buttons: [] };
+    const mine = (p: ModPlace) => p.for === 'everyone' || ctx.role === 'gm';
+    const face = (b: ModButton) => ({ label: b.label, ...(b.confirm ? { confirm: b.confirm } : {}) });
+    // A panel filled in for one sheet is only for those who can see that sheet.
+    const seen = ctx.role === 'gm' ? null : new Set((await this.engine.listEntities(ctx)).map((e) => e.id));
+    for (const row of rows) {
+      const ui = JSON.parse(row.ui || '{}') as Partial<ModUi>;
+      const state = JSON.parse(row.panel_state || '{}') as Record<string, PanelContent>;
+      for (const p of (ui.panels ?? []).filter(mine)) {
+        const now = (c: PanelContent | undefined) => ({ title: c?.title ?? p.title, body: c?.body ?? p.body, buttons: (c?.buttons ?? p.buttons).map(face) });
+        const sheets = Object.fromEntries(Object.entries(state).filter(([k]) => k.startsWith(`${p.id}@`) && (!seen || seen.has(k.slice(p.id.length + 1)))).map(([k, c]) => [k.slice(p.id.length + 1), now(c)]));
+        out.panels.push({ mod: row.id, modName: row.name, id: p.id, where: p.where, kinds: p.kinds, ...now(state[p.id]), sheets });
+      }
+      (ui.buttons ?? []).forEach((b, index) => { if (mine(b)) out.buttons.push({ mod: row.id, modName: row.name, index, where: b.where, kinds: b.kinds, ...face(b) }); });
+    }
+    return out;
+  }
+
+  /** A script of the mod writes to one of its panels: for everyone, or as it should read on one sheet. */
+  private async setPanel(ctx: Ctx, modRowId: string, input: { id?: unknown; content?: unknown; sheet?: unknown }): Promise<void> {
+    const row = await this.db.get('SELECT ui, panel_state FROM mods WHERE id = ?', [modRowId]) as { ui: string; panel_state: string } | undefined;
+    const panelId = String(input.id ?? '');
+    if (!row || !(JSON.parse(row.ui || '{}') as Partial<ModUi>).panels?.some((p) => p.id === panelId)) throw new Error(`This mod has no panel "${panelId}". Panels are declared in the mod file.`);
+    const state = JSON.parse(row.panel_state || '{}') as Record<string, PanelContent>;
+    const key = input.sheet ? `${panelId}@${(await this.engine.entityByRef(ctx, String(input.sheet))).id}` : panelId;
+    if (input.content === null || input.content === undefined) delete state[key];
+    else state[key] = { ...state[key], ...panelContent(input.content) };
+    if (Object.keys(state).length > 500) throw new Error('A mod can keep panel text for at most 500 sheets');
+    await this.db.run('UPDATE mods SET panel_state = ? WHERE id = ?', [JSON.stringify(state), modRowId]);
+    await this.changed(ctx);
+  }
+
+  /** Someone pressed a button a mod put in the app: run its command as that person. */
+  async press(ctx: Ctx, id: string, inputIn: unknown): Promise<{ ok: true }> {
+    if (ctx.role === 'spectator') throw new HttpError(403, 'Spectators can only watch');
+    const input = obj(inputIn, 'body');
+    const row = await this.db.get('SELECT ui, panel_state, enabled FROM mods WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]) as { ui: string; panel_state: string; enabled: number } | undefined;
+    if (!row || !row.enabled) throw new HttpError(404, 'That mod is not installed, or is switched off');
+    const ui = JSON.parse(row.ui || '{}') as Partial<ModUi>;
+    const sheet = input.sheetId ? await this.engine.entity(ctx, String(input.sheetId)) : null;
+    const index = Number(input.index);
+    let found: ModButton | undefined, where: ModPlace | undefined;
+    if (input.panel !== undefined) {
+      where = ui.panels?.find((p) => p.id === input.panel);
+      const state = JSON.parse(row.panel_state || '{}') as Record<string, PanelContent>;
+      const panel = where as ModPanel | undefined;
+      found = panel && ((sheet && state[`${panel.id}@${sheet.id}`]?.buttons) ?? state[panel.id]?.buttons ?? panel.buttons)[index];
+    } else {
+      found = where = ui.buttons?.[index];
+    }
+    if (!found || !where || (where.for === 'gm' && ctx.role !== 'gm')) throw new HttpError(404, 'That button is no longer there');
+    if (where.where === 'sheet' && !sheet) throw new HttpError(400, 'This button belongs on a sheet: say which with "sheetId"');
+    const args = [...found.args, ...(sheet && where.where === 'sheet' ? [sheet.id] : [])];
+    if (!await this.engine.commandHook?.(ctx, found.command, args)) throw new HttpError(400, `No script provides the command "!${found.command}". Is the mod's script running?`);
+    return { ok: true };
   }
 
   /** Packs parts of this campaign as a mod file, to share or to install elsewhere. */

@@ -7,7 +7,7 @@ import type { PanelProps } from './Campaign';
 interface Setting { key: string; label: string; type: 'number' | 'text' | 'boolean' | 'choice'; options?: string[]; default: Json; help?: string }
 interface Mod {
   id: string; modId: string; name: string; version: string; description: string; author: string; enabled: boolean;
-  settings: Setting[]; values: Record<string, Json>; scripts: { id: string; name: string; error: string | null }[]; sheets: number; templates: number;
+  settings: Setting[]; values: Record<string, Json>; panels: number; buttons: number; scripts: { id: string; name: string; error: string | null }[]; sheets: number; templates: number;
 }
 
 const save = (name: string, content: unknown) => {
@@ -38,7 +38,7 @@ function ModCard({ mod, base, onChange }: { mod: Mod; base: string; onChange: ()
         <button className="danger" disabled={busy} onClick={remove}>Remove</button>
       </div>
       {mod.description && <p>{mod.description}</p>}
-      <p className="muted">Brought {[mod.scripts.length && count(mod.scripts.length, 'script'), mod.sheets && count(mod.sheets, 'sheet'), mod.templates && count(mod.templates, 'template')].filter(Boolean).join(', ') || 'nothing yet'}.</p>
+      <p className="muted">Brought {[mod.scripts.length && count(mod.scripts.length, 'script'), mod.sheets && count(mod.sheets, 'sheet'), mod.templates && count(mod.templates, 'template'), mod.panels && count(mod.panels, 'panel'), mod.buttons && count(mod.buttons, 'button')].filter(Boolean).join(', ') || 'nothing yet'}.</p>
       {broken.length > 0 && <p className="error" role="alert">{broken.map((s) => `${s.name} does not run: ${s.error}`).join(' ')}</p>}
       {mod.settings.length > 0 && (
         <form className="stack mod-settings" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('PATCH', `${base}/mods/${mod.id}`, { values }); onChange(); }); }}>

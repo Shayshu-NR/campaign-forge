@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ModSheetPanels } from './ModUi';
 import { resourcesOf, resourceLeft, usesOf, usesSpent, abilitiesOf, conditionRounds, conditionsOf, itemsOf, MAX_ABILITIES, MAX_CONDITIONS, MAX_ITEMS, type HeldItem, type Ability, type Data, type Entity, type Json, type Template, type TemplateField } from '@campaign-forge/core';
 import { setAim } from './Animations';
 import { api } from './api';
@@ -343,6 +344,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
     <div className="sheet stack">
     {pageLike && notes}
     {pageLike && <hr />}
+    <ModSheetPanels entity={entity} snap={snap} base={base} />
     <Growth entity={entity} snap={snap} base={base} canEdit={canEdit} />
     <PathEditor entity={entity} base={base} canEdit={canEdit} />
     <Abilities entity={entity} snap={snap} base={base} canEdit={canEdit} onAim={onAim} />

@@ -13,6 +13,7 @@ import { CombatPanel, LogPanel } from './Side';
 import { PartyPanel, SheetDrawer } from './Party';
 import { SoundControl } from './Sound';
 import { Quests, QuestsPanel } from './Progress';
+import { ModTablePanels, ModUiProvider } from './ModUi';
 
 export interface PanelProps {
   snap: Snapshot;
@@ -87,6 +88,7 @@ function CampaignPages({ id, tab, sub, onSignOut }: { id: string; tab: string; s
   const current = tabs.find((t) => t.id === tab)?.id ?? 'table';
 
   return (
+    <ModUiProvider base={`/campaigns/${id}`} lastEvent={lastEvent}>
     <div className="campaign">
       <header className="topbar">
         <a className="wordmark small" href="#/">Campaign Forge</a>
@@ -119,6 +121,7 @@ function CampaignPages({ id, tab, sub, onSignOut }: { id: string; tab: string; s
           <aside className="side">
             <PartyPanel {...props} openSheet={openSheet} onOpenSheet={setOpenSheet} />
             <QuestsPanel {...props} />
+            <ModTablePanels snap={snap} base={props.base} />
             <CombatPanel {...props} />
             <LogPanel {...props} />
           </aside>
@@ -132,5 +135,6 @@ function CampaignPages({ id, tab, sub, onSignOut }: { id: string; tab: string; s
       {current === 'scripts' && <Scripts {...props} />}
       {current === 'settings' && <Settings {...props} />}
     </div>
+    </ModUiProvider>
   );
 }
