@@ -11,12 +11,16 @@ export function Clock({ snap, base }: PanelProps) {
   const date = gameDate(snap.campaign.calendar, snap.campaign.time);
   const { error, busy, run } = useAction();
   const [days, setDays] = useState(7);
-  if (snap.role !== 'gm') return <span className="clock" title="The date and time in the game world">{date.text}</span>;
+  // The bar has room for the day and the hour; the full date is in the tooltip and the menu.
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const short = `${date.day} ${date.monthName}, ${pad(date.hour)}:${pad(date.minute)}`;
+  if (snap.role !== 'gm') return <span className="clock" title={`In the game world it is ${date.text}`}>{short}</span>;
   const move = (amount: object) => run(() => api('POST', `${base}/time`, amount));
   return (
     <details className="clock">
-      <summary title="The date and time in the game world. Select to change it.">{date.text}</summary>
+      <summary title={`In the game world it is ${date.text}. Select to change it.`}>{short}</summary>
       <div className="clock-menu stack">
+        <strong>{date.text}</strong>
         <span>Move the clock forward</span>
         <div className="row">{STEPS.map(([label, amount]) => <button key={label} disabled={busy} onClick={() => move(amount)}>{label}</button>)}</div>
         <div className="row">

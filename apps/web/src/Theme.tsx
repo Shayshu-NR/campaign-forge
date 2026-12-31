@@ -16,6 +16,7 @@ export function applyTheme(theme: Theme) {
   for (const [name, value] of Object.entries(themeVariables(theme))) root.style.setProperty(name, value);
   root.style.colorScheme = theme.scheme;
   root.dataset.pattern = theme.pattern;
+  root.dataset.scheme = theme.scheme;
   root.dataset.theme = theme.id;
   try {
     localStorage.setItem(CACHE, JSON.stringify(themeFile(theme)));
@@ -27,7 +28,7 @@ export function applyTheme(theme: Theme) {
 export function bootTheme() {
   try {
     const cached = JSON.parse(localStorage.getItem(CACHE) ?? 'null');
-    if (!cached) return;
+    if (!cached) return applyTheme(DEFAULT_THEME);
     // The cache is read back through the same checks as an upload, so nothing unchecked reaches the page.
     const theme = parseTheme({ ...cached, format: THEME_FORMAT });
     applyTheme(BUILT_IN_THEMES.find((t) => t.name === theme.name && JSON.stringify(t.colors) === JSON.stringify(theme.colors)) ?? theme);

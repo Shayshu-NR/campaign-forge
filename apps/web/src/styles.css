@@ -677,3 +677,106 @@ label.button { flex: none; width: auto; display: inline-flex; align-items: cente
 .share-with legend { padding: 0 6px; font-weight: 600; }
 .share-with .row { flex-wrap: wrap; gap: 6px 18px; }
 .share-with p { margin: 0; }
+
+/* ---- One way of doing menus, the top bar and the map's tools -------------------------------- */
+:root { --c-sheet: var(--sheet); --c-ink: var(--ink); --c-ink-soft: var(--ink-soft); --c-rule: var(--rule); --c-accent: var(--accent); --c-on-accent: var(--on-accent); --c-on-ink: var(--on-ink); --c-paper: var(--paper); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.topbar { gap: 12px; }
+.topbar .wordmark, .topbar .campaign-name { white-space: nowrap; }
+.topbar .campaign-name { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; padding-left: 12px; border-left: 1px solid var(--rule); }
+.topbar .tabs { min-width: 0; }
+.topbar .clock, .topbar .clock summary { white-space: nowrap; }
+.topbar .live { font-size: 0; margin-right: 8px; }
+.topbar .live::before { margin-right: 0; }
+details.menu { position: relative; }
+details.menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--ink); border-radius: 3px; background: var(--sheet); white-space: nowrap; }
+details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > summary::after { content: ''; width: 6px; height: 6px; margin-left: 9px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+details.menu[open] > summary { background: var(--ink); color: var(--on-ink); }
+.menu-items { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; min-width: 250px; display: grid; background: var(--sheet); color: var(--ink); border: 1px solid var(--ink); box-shadow: 4px 4px 0 var(--rule); padding: 6px; }
+.menu-items > a, .menu-items > button { display: block; text-align: left; white-space: normal; border: 0; border-radius: 2px; background: none; padding: 8px 10px; color: var(--ink); text-decoration: none; font: inherit; }
+.menu-items > a:hover, .menu-items > button:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, transparent); box-shadow: none; }
+.menu-items small { display: block; color: var(--ink-soft); font-size: 0.82rem; line-height: 1.3; margin-top: 2px; }
+.menu-items > p { margin: 0; padding: 8px 10px; }
+/* Tools for making the map: one more row, only while building. */
+.build-toggle::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border: 1.5px solid currentColor; transform: rotate(45deg) translateY(-1px); }
+.build-bar { order: 10; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding-top: 8px; border-top: 1px dashed var(--rule); }
+@media (max-width: 760px) { .topbar .campaign-name { border-left: 0; padding-left: 0; max-width: none; } .menu-items { right: auto; left: 0; } .build-bar { flex-basis: auto; border-top: 0; padding-top: 0; flex-wrap: nowrap; } }
+
+/* ---- Parchment: the manuscript look, for themes whose pattern asks for it -------------------- */
+:root[data-pattern='parchment'] body {
+  /* Vellum is never one colour: lighter where it was scraped thin, darker towards the edges. */
+  background-image:
+    radial-gradient(55% 45% at 18% 12%, color-mix(in srgb, var(--sheet) 55%, transparent), transparent 72%),
+    radial-gradient(45% 55% at 86% 38%, color-mix(in srgb, var(--sheet) 38%, transparent), transparent 70%),
+    radial-gradient(60% 45% at 42% 92%, color-mix(in srgb, var(--sheet) 30%, transparent), transparent 72%),
+    radial-gradient(140% 120% at 50% 40%, transparent 55%, color-mix(in srgb, var(--shadow) 16%, transparent));
+  background-attachment: fixed;
+}
+:root[data-pattern='parchment'] h1, :root[data-pattern='parchment'] h2 { font-weight: 600; }
+:root[data-pattern='parchment'] h2 { font-size: 1.5rem; line-height: 1.15; }
+:root[data-pattern='parchment'] .modal-head h2 { font-size: 1.4rem; }
+:root[data-pattern='parchment'] h3 { font-size: 1.02rem; font-weight: 700; }
+/* A red lozenge before each heading, as a rubricator would mark the start of a passage. */
+:root[data-pattern='parchment'] :is(.side, .settings, .split-main, .home-body, .modal-head, .quests-page, .sessions) h2::before {
+  content: ''; display: inline-block; width: 0.42em; height: 0.42em; margin-right: 0.5em; background: var(--accent); transform: translateY(-0.18em) rotate(45deg);
+}
+/* The top of the book: a dark band tooled with a gold line. Inside it, ink and page swap places. */
+:root[data-pattern='parchment'] .topbar { --bar-bg: var(--c-ink); --bar-ink: var(--c-sheet); }
+:root[data-pattern='parchment'][data-scheme='dark'] .topbar { --bar-bg: var(--board); --bar-ink: var(--c-ink); }
+:root[data-pattern='parchment'] .topbar {
+  --sheet: var(--bar-bg); --ink: var(--bar-ink); --on-ink: var(--bar-bg); --accent: var(--bar-ink); --on-accent: var(--bar-bg);
+  --ink-soft: color-mix(in srgb, var(--bar-ink) 68%, var(--bar-bg)); --rule: color-mix(in srgb, var(--bar-ink) 26%, var(--bar-bg));
+  background: var(--bar-bg); color: var(--bar-ink); border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--bar-bg), inset 0 -3px 0 var(--highlight), 0 2px 10px color-mix(in srgb, var(--shadow) 35%, transparent);
+  position: relative; z-index: 12;
+}
+:root[data-pattern='parchment'] .topbar .wordmark { color: var(--highlight); font-size: 1.35rem; font-weight: 700; }
+:root[data-pattern='parchment'] .topbar .campaign-name { font-family: var(--body); font-style: italic; font-weight: 500; }
+:root[data-pattern='parchment'] .tabs a { border-bottom-width: 0; position: relative; padding: 0 13px; }
+:root[data-pattern='parchment'] .tabs a:hover { color: var(--ink); }
+:root[data-pattern='parchment'] .tabs a[aria-current='page'] { color: var(--bar-bg); background: var(--bar-ink); margin: 7px 2px 0; border-radius: 3px 3px 0 0; font-weight: 700; box-shadow: inset 0 3px 0 var(--highlight); }
+:root[data-pattern='parchment'] .topbar :is(.clock-menu, .menu-items, .sound-menu, details.sound > div, details.sound > :not(summary)) {
+  --sheet: var(--c-sheet); --ink: var(--c-ink); --ink-soft: var(--c-ink-soft); --rule: var(--c-rule); --accent: var(--c-accent); --on-accent: var(--c-on-accent); --on-ink: var(--c-on-ink);
+  color: var(--ink);
+}
+/* Panels are leaves of the book: a ruled frame set in from the edge. */
+:root[data-pattern='parchment'] :is(.signin-sheet, .home-forms form, .modal, .menu-items, .clock-menu) {
+  border: 1px solid var(--ink); border-radius: 2px;
+  box-shadow: inset 0 0 0 4px var(--sheet), inset 0 0 0 5px var(--rule), 0 10px 28px color-mix(in srgb, var(--shadow) 30%, transparent);
+}
+:root[data-pattern='parchment'] :is(.signin-sheet, .home-forms form) { padding: 28px; }
+:root[data-pattern='parchment'] .menu-items { padding: 11px; }
+:root[data-pattern='parchment'] .clock-menu { padding: 20px; }
+/* Buttons: ink-edged, pressed into the page; the main one is sealing wax. */
+:root[data-pattern='parchment'] :is(button, .file-button, a.button, details.menu > summary) { border-radius: 2px; }
+:root[data-pattern='parchment'] button.primary { background: radial-gradient(120% 140% at 30% 0%, color-mix(in srgb, var(--accent) 80%, white), var(--accent) 55%); border-color: color-mix(in srgb, var(--accent) 70%, black); box-shadow: inset 0 1px 0 color-mix(in srgb, white 30%, transparent), 0 1px 0 color-mix(in srgb, var(--ink) 50%, transparent); font-weight: 700; letter-spacing: 0.01em; }
+:root[data-pattern='parchment'] :is(input, select, textarea) { border-radius: 2px; background: color-mix(in srgb, var(--sheet) 80%, var(--c-paper)); box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent); }
+:root[data-pattern='parchment'] :is(input, select, textarea):focus { background: var(--sheet); }
+/* The table: dark boards under the map, and the map a sheet lying on them. */
+:root[data-pattern='parchment'] .board-scroll {
+  background-color: var(--board);
+  background-image: repeating-linear-gradient(90deg, transparent 0 118px, color-mix(in srgb, black 35%, transparent) 118px 120px), repeating-linear-gradient(90deg, color-mix(in srgb, white 3%, transparent) 0 2px, transparent 2px 9px);
+}
+:root[data-pattern='parchment'] .board { box-shadow: 0 0 0 1px var(--board-line), 0 14px 30px color-mix(in srgb, black 55%, transparent); }
+:root[data-pattern='parchment'] .side { border-left: 0; box-shadow: -3px 0 0 var(--highlight), -4px 0 0 var(--c-ink), -10px 0 22px color-mix(in srgb, var(--shadow) 30%, transparent); z-index: 2; }
+:root[data-pattern='parchment'] .board-bar, :root[data-pattern='parchment'] .board-foot { background: color-mix(in srgb, var(--sheet) 70%, var(--c-paper)); border-bottom-color: var(--ink); }
+/* The front page and sign-in */
+:root[data-pattern='parchment'] .signin .wordmark { font-size: 3.4rem; font-weight: 700; color: var(--accent); text-align: center; }
+:root[data-pattern='parchment'] .signin .lede { text-align: center; font-style: italic; }
+:root[data-pattern='parchment'] .home-body > section > h2 { font-size: 2.1rem; }
+:root[data-pattern='parchment'] .campaign-row { border-left: 6px solid var(--accent); padding: 18px 18px; background: var(--sheet); }
+:root[data-pattern='parchment'] .campaign-row strong { font-size: 1.45rem; font-weight: 600; }
+:root[data-pattern='parchment'] .campaign-row:hover:not(:disabled) { box-shadow: 3px 3px 0 var(--ink); }
+:root[data-pattern='parchment'] .notice { border-left: 0; border-top: 1px solid var(--highlight); border-bottom: 1px solid var(--highlight); background: color-mix(in srgb, var(--highlight) 10%, var(--sheet)); }
+:root[data-pattern='parchment'] .die-body { fill: color-mix(in srgb, var(--sheet) 92%, white); }
+
+.topbar .tabs { flex: none; }
+.topbar .campaign-name { flex: 0 1 auto; min-width: 6ch; max-width: 18ch; }
+@media (max-width: 1240px) and (min-width: 761px) {
+  .topbar { height: auto; flex-wrap: wrap; padding-top: 6px; row-gap: 0; }
+  .topbar .tabs { order: 9; flex-basis: 100%; height: 40px; margin-left: -6px; }
+}
+
+/* Words written on the map keep a dark edge, so they read on parchment as well as on a blueprint. */
+.board .drawing-text { paint-order: stroke; stroke: color-mix(in srgb, var(--shadow) 80%, transparent); stroke-width: 0.035; stroke-linejoin: round; }

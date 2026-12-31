@@ -6,16 +6,16 @@ const { server, signUp } = useServer();
 const file = (name: string, extra: object = {}) => ({ format: THEME_FORMAT, name, base: 'dark', colors: { accent: '#cc99ff' }, ...extra });
 
 describe('themes', () => {
-  it('start on light and remember the choice with the account', async () => {
+  it('start on the manuscript look and remember the choice with the account', async () => {
     const riley = await signUp('riley');
-    expect((await riley.call('GET', '/api/me/themes')).body).toEqual({ active: 'light', uploaded: [] });
-    expect((await riley.call('PUT', '/api/me/themes/active', { id: 'medieval' })).body.active).toBe('medieval');
+    expect((await riley.call('GET', '/api/me/themes')).body).toEqual({ active: 'medieval', uploaded: [] });
+    expect((await riley.call('PUT', '/api/me/themes/active', { id: 'dark' })).body.active).toBe('dark');
     expect((await riley.call('PUT', '/api/me/themes/active', { id: 'neon' })).status).toBe(400);
     // Another browser signing in to the same account sees it; another account does not.
     const again = await server.app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'riley', password: 'correct horse' } });
     const themes = await server.app.inject({ method: 'GET', url: '/api/me/themes', headers: { authorization: `Bearer ${again.json().token}` } });
-    expect(themes.json().active).toBe('medieval');
-    expect((await (await signUp('morgan')).call('GET', '/api/me/themes')).body.active).toBe('light');
+    expect(themes.json().active).toBe('dark');
+    expect((await (await signUp('morgan')).call('GET', '/api/me/themes')).body.active).toBe('medieval');
     expect((await server.app.inject({ method: 'GET', url: '/api/me/themes' })).statusCode).toBe(401);
   });
 
@@ -28,7 +28,7 @@ describe('themes', () => {
     expect(second.uploaded).toHaveLength(1);
     expect(second.uploaded[0].colors.accent).toBe('#00ffaa');
 
-    expect((await riley.call('DELETE', '/api/me/themes/custom-feywild-dusk')).body).toEqual({ active: 'light', uploaded: [] });
+    expect((await riley.call('DELETE', '/api/me/themes/custom-feywild-dusk')).body).toEqual({ active: 'medieval', uploaded: [] });
     expect((await riley.call('DELETE', '/api/me/themes/light')).status).toBe(404);
   });
 

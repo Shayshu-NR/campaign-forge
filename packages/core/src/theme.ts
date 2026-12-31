@@ -43,13 +43,16 @@ export const THEME_FONTS = {
 export type ThemeFont = keyof typeof THEME_FONTS;
 
 export interface Theme {
-  /** "light", "dark", "medieval", or "custom-<name>" for an uploaded theme. */
+  /** "medieval", "candlelight", "light", "dark", or "custom-<name>" for an uploaded theme. */
   id: string;
   name: string;
   /** Whether the theme is light or dark overall: sets scrollbars, form controls and the code editor to match. */
   scheme: 'light' | 'dark';
-  /** "grid" draws graph paper on the page; "none" leaves it plain. */
-  pattern: 'grid' | 'none';
+  /**
+   * "grid" draws graph paper on the page; "none" leaves it plain; "parchment" gives the page the
+   * grain of vellum, a dark band across the top and ruled frames around panels, like a manuscript.
+   */
+  pattern: 'grid' | 'none' | 'parchment';
   fonts: { display: ThemeFont; body: ThemeFont };
   colors: Record<ThemeColor, string>;
 }
@@ -75,16 +78,27 @@ const DARK: Theme = {
 
 /** A rubricated manuscript: vellum, iron-gall ink, red headings, gold leaf, and a map drawn in sepia. */
 const MEDIEVAL: Theme = {
-  id: 'medieval', name: 'Medieval', scheme: 'light', pattern: 'none', fonts: { display: 'grenze', body: 'alegreya' },
+  id: 'medieval', name: 'Medieval', scheme: 'light', pattern: 'parchment', fonts: { display: 'grenze', body: 'alegreya' },
   colors: {
-    paper: '#dccba3', sheet: '#f2e7cb', ink: '#2a1a10', inkSoft: '#6a543d', rule: '#bfa678',
-    accent: '#7a1e16', onAccent: '#f7edd3', accentLine: '#a9773f', highlight: '#9a6f0e', danger: '#b3261e', success: '#3d6a2e', onInk: '#f2e7cb',
-    board: '#2b2017', boardCell: '#e3d3a8', boardLine: '#8c7450', boardInk: '#2a1a10', wall: '#3b2a1c', shadow: '#1d150e', marker: '#a3180f',
+    paper: '#d8c598', sheet: '#f4ead0', ink: '#2a1a10', inkSoft: '#65503a', rule: '#bda475',
+    accent: '#8a1c13', onAccent: '#fbf1d6', accentLine: '#b08947', highlight: '#a87a0c', danger: '#b3261e', success: '#3d6a2e', onInk: '#f4ead0',
+    board: '#241a12', boardCell: '#e6d7ad', boardLine: '#927a55', boardInk: '#2a1a10', wall: '#3b2a1c', shadow: '#1a130c', marker: '#a3180f',
   },
 };
 
-export const BUILT_IN_THEMES: Theme[] = [LIGHT, DARK, MEDIEVAL];
-export const DEFAULT_THEME = LIGHT;
+/** The same book read in a tavern at night: smoke-dark oak, candle gold, embers, and a map inked on dark hide. */
+const CANDLELIGHT: Theme = {
+  id: 'candlelight', name: 'Candlelight', scheme: 'dark', pattern: 'parchment', fonts: { display: 'grenze', body: 'alegreya' },
+  colors: {
+    paper: '#17110c', sheet: '#241a12', ink: '#f0e2c2', inkSoft: '#b5a17e', rule: '#4b3927',
+    accent: '#e2ab3f', onAccent: '#1b1209', accentLine: '#8a6a2c', highlight: '#ea8040', danger: '#f28f7d', success: '#a0c67f', onInk: '#17110c',
+    board: '#0d0906', boardCell: '#30251a', boardLine: '#6e5838', boardInk: '#f0e2c2', wall: '#d8c598', shadow: '#050302', marker: '#ffcf5c',
+  },
+};
+
+export const BUILT_IN_THEMES: Theme[] = [MEDIEVAL, CANDLELIGHT, LIGHT, DARK];
+/** What a new account sees: the app is for fantasy games, and looks it until someone chooses otherwise. */
+export const DEFAULT_THEME = MEDIEVAL;
 export const MAX_UPLOADED_THEMES = 12;
 
 /** What an account remembers: which theme is on, and the ones this person uploaded. */
@@ -130,7 +144,7 @@ export function parseTheme(input: unknown): Theme {
   return {
     id: `custom-${slug(name)}`, name,
     scheme: oneOf(f.scheme, 'scheme', ['light', 'dark'] as const, base.scheme),
-    pattern: oneOf(f.pattern, 'pattern', ['grid', 'none'] as const, base.pattern),
+    pattern: oneOf(f.pattern, 'pattern', ['grid', 'none', 'parchment'] as const, base.pattern),
     fonts: { display: oneOf(fonts.display, 'fonts.display', fontIds, base.fonts.display), body: oneOf(fonts.body, 'fonts.body', fontIds, base.fonts.body) },
     colors,
   };

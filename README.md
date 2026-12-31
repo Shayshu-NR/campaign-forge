@@ -81,7 +81,8 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   and replay any session from the event log. An in-game calendar with your own months.
 - **Undo, replay and simulation**: step back through changes, watch what happened, and play a
   fight a hundred times against your scripts before you run it.
-- **Themes**: light, dark and medieval, or upload your own as a small JSON file of colours and
+- **Themes**: a manuscript look by default (Medieval), its night-time twin (Candlelight), and plain
+  light and dark; or upload your own as a small JSON file of colours and
   fonts. Each person chooses for themselves. See [docs/themes.md](docs/themes.md).
 - **Open at every edge**: an HTTP and WebSocket API with personal keys, signed outgoing
   webhooks, and a command line tool that keeps a campaign as a folder of files you can put in

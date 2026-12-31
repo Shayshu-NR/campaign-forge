@@ -101,19 +101,31 @@ function CampaignPages({ id, tab, sub, onSignOut }: { id: string; tab: string; s
           ))}
         </nav>
         <span className="spacer" />
-        {(snap.role === 'gm' || asPlayer) && (
-          <button type="button" aria-pressed={asPlayer} title="See the campaign as the players do: what is hidden from them is hidden from you, and nothing can be changed" onClick={() => setAsPlayer(!asPlayer)}>
-            {asPlayer ? 'Back to game master' : 'View as a player'}
-          </button>
-        )}
-        {snap.role === 'gm' && <a className="button wide-only" href={`#/c/${id}/display`} target="_blank" rel="noreferrer" title="Opens only the map and the turn order in a new window, showing what players see. Put it on a screen everyone can look at.">Display</a>}
+        {asPlayer && <button type="button" className="primary" onClick={() => setAsPlayer(false)}>Back to game master</button>}
         <SoundControl {...props} />
         <Clock {...props} />
-        <span className={`live ${live ? 'on' : ''}`} title={live ? 'Changes appear as they happen' : 'Trying to reconnect'}>
-          {live ? 'Live' : 'Reconnecting'}
-        </span>
-        <a href="#/account">{snap.me.username}</a>
-        <button className="wide-only" onClick={onSignOut}>Sign out</button>
+        {snap.role === 'gm' && !asPlayer && (
+          <details className="menu">
+            <summary>View</summary>
+            <div className="menu-items">
+              <button type="button" onClick={(e) => { e.currentTarget.closest('details')!.open = false; setAsPlayer(true); }}>
+                View as a player<small>What is hidden from players is hidden from you, and nothing can be changed.</small>
+              </button>
+              <a href={`#/c/${id}/display`} target="_blank" rel="noreferrer">
+                Open the display<small>Only the map and the turn order, for a screen everyone can see.</small>
+              </a>
+            </div>
+          </details>
+        )}
+        <details className="menu">
+          <summary><span className={`live ${live ? 'on' : ''}`} title={live ? 'Connected: changes appear as they happen' : 'Trying to reconnect'}><span className="sr-only">{live ? 'Connected. ' : 'Reconnecting. '}</span></span>{snap.me.username}</summary>
+          <div className="menu-items">
+            {!live && <p className="error">Trying to reconnect…</p>}
+            <a href="#/account">Your account and theme</a>
+            <a href="#/">All your campaigns</a>
+            <button type="button" onClick={onSignOut}>Sign out</button>
+          </div>
+        </details>
       </header>
       {asPlayer && <p className="notice as-player" role="status">You are seeing what the players see. Hidden tokens, sheets and notes are left out, and nothing can be changed from here.</p>}
       {current === 'table' && (

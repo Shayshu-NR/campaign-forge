@@ -81,6 +81,9 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [paint, setPaint] = useState<Set<string> | null>(null);
   const paintFrom = useRef({ x: 0, y: 0 });
+  // The tools for making a map stay folded away until asked for, and are remembered open.
+  const [building, setBuildingState] = useState(() => localStorage.getItem('campaign-forge-build') === 'open');
+  const setBuilding = (open: boolean) => { localStorage.setItem('campaign-forge-build', open ? 'open' : 'shut'); setBuildingState(open); };
   // Thin walls being drawn, and whether this drag raises them or takes them down.
   const [edging, setEdging] = useState<{ edges: Set<string>; on: boolean } | null>(null);
   const [effect, setEffect] = useState<'distance' | TemplateShape>('distance');
@@ -297,17 +300,28 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
         {isGm && !readOnly && map.id !== snap.campaign.activeMapId && (
           <button className="primary" onClick={() => run(() => api('PATCH', base, { activeMapId: map.id }))}>Show this map to players</button>
         )}
-        {isGm && !readOnly && (
-          <div className="tools" role="group" aria-label="Maps">
-            <button onClick={() => setSettings('map')}>Map settings</button>
-            <button onClick={() => setSettings('new')}>Add a map</button>
-          </div>
-        )}
         <div className="tools" role="toolbar" aria-label="Map tools">
-          {TOOLS.filter((t) => (isGm || !t.gm) && (t.id !== 'edge' || type === 'square') && (canWrite || t.id === 'measure' || (t.id === 'move' && !readOnly))).map((t) => (
+          {TOOLS.filter((t) => !t.gm && (canWrite || t.id === 'measure' || (t.id === 'move' && !readOnly))).map((t) => (
             <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setRuler(null); }}>{t.label}</button>
           ))}
         </div>
+        {isGm && !readOnly && (
+          <button type="button" className="build-toggle" aria-pressed={building} aria-expanded={building} title="Tools for making the map: fog, walls, tiles, areas and its settings"
+            onClick={() => { if (building && TOOLS.find((t) => t.id === tool)?.gm) setTool('move'); setBuilding(!building); }}>Build</button>
+        )}
+        {isGm && !readOnly && building && (
+          <div className="build-bar">
+            <div className="tools" role="toolbar" aria-label="Tools for building the map">
+              {TOOLS.filter((t) => t.gm && (t.id !== 'edge' || type === 'square')).map((t) => (
+                <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setRuler(null); }}>{t.label}</button>
+              ))}
+            </div>
+            <div className="tools" role="group" aria-label="Maps">
+              <button onClick={() => setSettings('map')}>Map settings</button>
+              <button onClick={() => setSettings('new')}>Add a map</button>
+            </div>
+          </div>
+        )}
         {tool === 'measure' && (
           <select value={effect} onChange={(e) => { setEffect(e.target.value as typeof effect); setRuler(null); }} aria-label="What to measure" title="Drag from where an effect starts to how far it reaches. The cells it covers light up, with who stands in them.">
             <option value="distance">A distance</option>

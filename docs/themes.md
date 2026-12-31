@@ -6,9 +6,10 @@ browser you sign in from, and it changes nothing for anyone else at the table.
 
 | Theme | What it looks like |
 | --- | --- |
-| Light | The default: graph paper and blueprint blue. |
-| Dark | The same drafting table with the lamp turned down. |
-| Medieval | Vellum, red ink, blackletter headings and a map drawn in sepia. |
+| Medieval | The default: a manuscript on an oak table. Vellum, red ink, blackletter headings and a map drawn in sepia. |
+| Candlelight | The same book read in a tavern at night: dark oak, candle gold and embers. |
+| Light | A drafting table: graph paper and blueprint blue. |
+| Dark | The drafting table with the lamp turned down. |
 
 ## Writing your own
 
@@ -35,9 +36,9 @@ Only `format` and `name` are required.
 | --- | --- | --- |
 | `format` | `campaign-forge-theme/v1` | Marks the file as a theme. |
 | `name` | up to 40 characters | Shown on the Appearance page. |
-| `base` | `light`, `dark`, `medieval` | Where everything you leave out comes from. Default `light`. |
+| `base` | `medieval`, `candlelight`, `light`, `dark` | Where everything you leave out comes from. Default `light`. |
 | `scheme` | `light`, `dark` | Whether the theme is light or dark overall. Sets scrollbars, form controls and the script editor to match. |
-| `pattern` | `grid`, `none` | `grid` draws graph paper behind the page. |
+| `pattern` | `grid`, `none`, `parchment` | `grid` draws graph paper behind the page. `parchment` gives it the look of a manuscript: mottled vellum, a dark band across the top, ruled frames around panels and a red mark before headings. |
 | `fonts.display` | a font from the list below | Headings and names. |
 | `fonts.body` | a font from the list below | Everything else. |
 | `colors` | see below | Written as `#rrggbb` or `#rgb`. |

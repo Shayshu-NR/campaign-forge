@@ -3,7 +3,7 @@ import { BUILT_IN_THEMES, contrast, parseTheme, readThemeState, THEME_COLORS, TH
 
 describe('themes', () => {
   it('ships light, dark and medieval, all complete and readable', () => {
-    expect(BUILT_IN_THEMES.map((t) => t.id)).toEqual(['light', 'dark', 'medieval']);
+    expect(BUILT_IN_THEMES.map((t) => t.id)).toEqual(['medieval', 'candlelight', 'light', 'dark']);
     for (const theme of BUILT_IN_THEMES) {
       expect(Object.keys(theme.colors).sort()).toEqual(Object.keys(THEME_COLORS).sort());
       expect(themeWarnings(theme)).toEqual([]);
@@ -51,7 +51,7 @@ describe('themes', () => {
     const state = readThemeState({ active: 'custom-mine', uploaded: [good, { ...good, name: 'Broken', colors: { paper: 'javascript:1' } }, 7] });
     expect(state.uploaded.map((t) => t.id)).toEqual(['custom-mine']);
     expect(state.active).toBe('custom-mine');
-    expect(readThemeState({ active: 'custom-gone', uploaded: [] }).active).toBe('light');
-    expect(readThemeState('{').active).toBe('light');
+    expect(readThemeState({ active: 'custom-gone', uploaded: [] }).active).toBe('medieval');
+    expect(readThemeState('{').active).toBe('medieval');
   });
 });

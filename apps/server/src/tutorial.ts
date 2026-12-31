@@ -217,7 +217,7 @@ The Table page is where the game is played. The map is in the middle; the party,
 - **Undo** and **Redo** (game masters): step back through changes to maps, tokens, sheets and combat.
 - The **−** and **+** buttons zoom.
 
-Game masters also get Reveal, Fog, Wall, Tiles and Areas, covered in [[Building maps]], and the **Map settings** and **Add a map** buttons.
+Game masters also get a **Build** button. It unfolds the tools for making a map (Reveal, Fog, Wall, Thin wall, Tiles and Areas, covered in [[Building maps]]) with the **Map settings** and **Add a map** buttons, and folds them away again when you are ready to play.
 
 ## The log and dice
 
@@ -237,7 +237,7 @@ The **Measure** tool measures more than a distance. Choose a burst, a cone, a li
 
 ## Seeing what players see
 
-**View as a player** in the top bar shows you the campaign as a player would get it: hidden sheets, tokens and rolls are left out, and nothing can be changed until you switch back. **Display** opens only the map and the turn order in a new window, also as players see them, for a television or projector at the table. Both are covered in [[Beyond the table]].
+**View as a player**, under **View** in the top bar, shows you the campaign as a player would get it: hidden sheets, tokens and rolls are left out, and nothing can be changed until you switch back. **Open the display**, in the same menu, opens only the map and the turn order in a new window, also as players see them, for a television or projector at the table. Both are covered in [[Beyond the table]].
 `),
   page('Building maps', `
 # Building maps
@@ -542,9 +542,9 @@ Open **Scripts** to read "Table tools: Weather" and "Table tools: Inspiration". 
 
 ## A screen for the room
 
-**Display** in the top bar opens the map and the turn order with nothing else, showing only what players may see. Put that window on a television or a projector when you play in person. The last roll appears large at the bottom for a few seconds.
+**Open the display**, under **View** in the top bar, opens the map and the turn order with nothing else, showing only what players may see. Put that window on a television or a projector when you play in person. The last roll appears large at the bottom for a few seconds.
 
-**View as a player** switches your own view to what players get, anywhere in the app, so you can check that a secret is still a secret.
+**View as a player**, in the same menu, switches your own view to what players get, anywhere in the app, so you can check that a secret is still a secret.
 
 ## Phones
 

@@ -129,7 +129,7 @@ function Home({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           <div className="tutorial-offer">
             <div>
               <strong>New here? Take the tour.</strong>
-              <p className="muted">The tutorial is a small campaign you run yourself: a map with six stations to walk through, and guide pages for everything else.</p>
+              <p className="muted">The tutorial is a small campaign you run yourself: a map with seven stations to walk through, and guide pages for everything else.</p>
             </div>
             <button className={campaigns?.length ? '' : 'primary'} disabled={tutorial.busy} onClick={() => tutorial.run(async () => open((await api('POST', '/campaigns/tutorial')).id))}>
               {tutorial.busy ? 'Setting up…' : 'Start the tutorial'}
