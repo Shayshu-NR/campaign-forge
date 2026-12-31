@@ -5,6 +5,12 @@ them under **Scripts** in a campaign. A game master's script takes effect as soo
 saved. A player's script waits for a game master to approve it; see
 [Scripts by players](#scripts-by-players).
 
+The editor there knows the whole API described below. Type a name and a dot to see what it
+offers, press Ctrl+Space for a list anywhere, and rest the pointer on a name for its
+documentation. Inside a call it shows the parameters; inside `on('` it lists the events. Wavy
+lines mark mistakes: red for code that will not run, yellow for a type that does not fit, which
+still saves. It works from `sdk/campaign-forge.d.ts`, the same file your own editor can use.
+
 ```ts
 // React to an event.
 on('turn.started', (e) => {

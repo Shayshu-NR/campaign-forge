@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { Extension } from '@codemirror/state';
 import CodeMirror from '@uiw/react-codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import type { ScriptInfo, ScriptLog } from '@campaign-forge/core';
@@ -22,10 +23,22 @@ command('hello', (args, ctx) => {
 });
 `;
 
-const extensions = [javascript({ typescript: true })];
+const language = [javascript({ typescript: true })];
+
+/** The editor's helpers: syntax colours at once, then completion, documentation and checking when the compiler has loaded. */
+function useEditorExtensions(): { extensions: Extension[]; ready: boolean } {
+  const [intel, setIntel] = useState<Extension[] | null>(null);
+  useEffect(() => {
+    let gone = false;
+    import('./intellisense').then((m) => { if (!gone) setIntel(m.intellisense); }, () => {});
+    return () => { gone = true; };
+  }, []);
+  return useMemo(() => ({ extensions: intel ? [...language, ...intel] : language, ready: !!intel }), [intel]);
+}
 
 function Editor({ script, base, lastEvent, isGm, onChange, onGone }: { script: ScriptInfo; base: string; isGm: boolean; lastEvent: PanelProps['lastEvent']; onChange: (s: ScriptInfo) => void; onGone: () => void }) {
   const [name, setName] = useState(script.name);
+  const { extensions, ready } = useEditorExtensions();
   const [source, setSource] = useState(script.source);
   const [logs, setLogs] = useState<ScriptLog[]>([]);
   const [args, setArgs] = useState('');
@@ -80,8 +93,9 @@ function Editor({ script, base, lastEvent, isGm, onChange, onGone }: { script: S
       ))}
       {script.error && <pre className="error script-error" role="alert">This script is not running. {script.error}</pre>}
       <div className="editor">
-        <CodeMirror value={source} onChange={setSource} extensions={extensions} theme={scheme} height="100%" basicSetup={{ foldGutter: false }} />
+        <CodeMirror value={source} onChange={setSource} extensions={extensions} theme={scheme} height="100%" basicSetup={{ foldGutter: false, autocompletion: !ready }} />
       </div>
+      <p className="muted editor-help">{ready ? 'Type a name and a dot, such as tokens., to see what it offers, or press Ctrl+Space anywhere. Rest the pointer on a name to read about it. Wavy lines mark what will not work.' : 'Loading suggestions…'}</p>
       <div className="script-meta">
         <div>
           <h3>Listens for</h3>

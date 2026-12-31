@@ -137,6 +137,8 @@ interface Combat { active: boolean; round: number; currentId: string | null; com
 interface RollResult {
   expr: string; total: number; text: string;
   terms: { notation: string; sides: number | 'F'; total: number; rolls: { value: number; kept: boolean }[] }[];
+  /** What rules changed about the roll after the dice landed: who changed it, why, and the totals before and after. */
+  notes?: { by: string; text: string; from: number; to: number }[];
 }
 interface RollOptions {
   /** Shown in the log next to the roll. */

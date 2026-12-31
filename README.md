@@ -77,6 +77,8 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
 - **Scripting**: TypeScript that runs on the server in a WebAssembly sandbox and reacts to what
   happens at the table. Traps, monster behaviour, ongoing effects, map generation. Players can
   write scripts too; a game master approves each one and it runs with its author's permissions.
+  The editor completes names, shows documentation and parameter hints, and checks types as you
+  write.
 - **Sessions and time**: plan sessions, collect answers, keep preparation notes, write recaps,
   and replay any session from the event log. An in-game calendar with your own months.
 - **Undo, replay and simulation**: step back through changes, watch what happened, and play a

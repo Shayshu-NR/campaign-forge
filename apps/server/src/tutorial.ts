@@ -370,7 +370,8 @@ Open the Scripts page and read the three tutorial scripts; each is short and com
 ## Good to know
 
 - Players can write scripts too. Theirs run with a player's permissions and need a game master's approval.
-- The file \`sdk/campaign-forge.d.ts\` in the project describes every function, for autocompletion in your own editor. \`docs/scripting.md\` is the full reference and \`examples/scripts\` has more to copy.
+- The editor on the Scripts page knows the whole script API. Type a name and a dot, such as \`tokens.\`, to see what it offers; press Ctrl+Space anywhere for a list; rest the pointer on a name to read about it. Inside \`on('\` it lists the events, and wavy lines mark what will not work.
+- The file \`sdk/campaign-forge.d.ts\` in the project is the same description, for your own editor. \`docs/scripting.md\` is the full reference and \`examples/scripts\` has more to copy.
 - **Webhooks** in Settings send events to another service, and the HTTP API can do everything the app can. See [[People and settings]].
 
 ## Changing an outcome before it happens
