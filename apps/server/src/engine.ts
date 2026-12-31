@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  abilitiesOf, applyEvent, conditionsOf, draftRecap, tickConditions, DEFAULT_PROGRESSION, parseProgression, resourcesOf, spendResource, MAX_ENCOUNTER, rollTables, USES_FIELD, usesOf, usesSpent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
+  abilitiesOf, applyEvent, parseEdge, reachable, conditionsOf, draftRecap, tickConditions, DEFAULT_PROGRESSION, parseProgression, resourcesOf, spendResource, MAX_ENCOUNTER, rollTables, USES_FIELD, usesOf, usesSpent, DEFAULT_COMBAT_RULES, describeHit, finalAmount, itemsOf, parseCombatRules, settle, DEFAULT_MOTION, parseMotion, areaCentre, areasAt, blockedCells, distanceToArea, fillText, MAX_AREAS, parseArea, STARTER_TILES, calendarError, cellCenter, MAX_FADE_SECONDS, parseSteps, SILENCE, TRACK_KINDS, cellDistance, cellKey, DEFAULT_CALENDAR, derive, EMPTY_COMBAT, gameDate, gameMinutes, DiceError, FIELD_TYPES, formulaError, withDefaults, lineOfSight, partyVision, roll as rollDice, tokenVisibleToPlayers,
   type Actor, type Campaign, type Combat, type Combatant, type Data, type Drawing, type Entity, type Template, type TemplateField, type GameEvent,
   type Calendar, type CombatRules, type Hit, type HitNote, type GridMap, type Member, type Role, type RollResult, type Session, type Snapshot, type Token, type User, type NowPlaying, type Track, type Animation, type Area, type AreaAction, type Tile, type Trigger,
 } from '@campaign-forge/core';
@@ -39,7 +39,8 @@ const vis = (publicPayload: unknown): Visibility =>
 export function viewFor(e: StoredEvent, role: Role, userId: string | null): GameEvent | null {
   const base = { seq: e.seq, campaignId: e.campaignId, type: e.type, actor: e.actor, ts: e.ts };
   if (role === 'gm') return { ...base, payload: e.payload };
-  if (Array.isArray(e.audience)) return userId && e.audience.includes(userId) ? { ...base, payload: e.payload } : null;
+  // Named people get the public wording when there is one (a sheet shown to them, without its secrets).
+  if (Array.isArray(e.audience)) return userId && e.audience.includes(userId) ? { ...base, payload: e.publicPayload ?? e.payload } : null;
   if (e.publicPayload !== undefined && e.publicPayload !== null) return { ...base, payload: e.publicPayload };
   return e.audience === 'all' ? { ...base, payload: e.payload } : null;
 }
@@ -163,12 +164,12 @@ interface Journal { changes: Change[]; label: string; actor: Actor | null; froze
 const ROLES = ['gm', 'player', 'spectator'] as const;
 
 const entityFromRow = (r: any): Entity => ({
-  id: r.id, campaignId: r.campaign_id, kind: r.kind, name: r.name, ownerId: r.owner_id, visibility: r.visibility,
+  id: r.id, campaignId: r.campaign_id, kind: r.kind, name: r.name, ownerId: r.owner_id, visibility: r.visibility, sharedWith: JSON.parse(r.shared_with ?? '[]'),
   data: JSON.parse(r.data), body: r.body ?? '', gmData: JSON.parse(r.gm_data), updatedAt: r.updated_at,
 });
 const mapFromRow = (r: any): GridMap => ({
   id: r.id, campaignId: r.campaign_id, parentId: r.parent_id, name: r.name, cols: r.cols, rows: r.rows,
-  backgroundUrl: r.background_url, ambienceTrackId: r.ambience_track_id ?? null, fogEnabled: !!r.fog_enabled, revealed: JSON.parse(r.revealed), walls: JSON.parse(r.walls),
+  backgroundUrl: r.background_url, ambienceTrackId: r.ambience_track_id ?? null, fogEnabled: !!r.fog_enabled, revealed: JSON.parse(r.revealed), walls: JSON.parse(r.walls), edges: JSON.parse(r.edges ?? '[]'),
   gridType: r.grid_type, cellUnits: r.cell_units, unitName: r.unit_name, vision: !!r.vision, dark: !!r.dark, gridShown: r.grid_shown === undefined || r.grid_shown === null ? true : !!r.grid_shown, view: r.view === 'iso' ? 'iso' : 'flat',
   visible: JSON.parse(r.visible), drawings: JSON.parse(r.drawings), tiles: JSON.parse(r.tiles ?? '{}'), areas: JSON.parse(r.areas ?? '[]'),
 });
@@ -224,18 +225,26 @@ function mergeData(base: Data, patch: unknown, name: string): Data {
   return next;
 }
 
-function publicEntity(e: Entity): Entity | null {
-  if (e.visibility !== 'party') return null;
+/** A sheet as one player may have it: nothing, unless it is open to the party or was shown to them by name. */
+function publicEntity(e: Entity, userId: string | null): Entity | null {
+  if (e.visibility !== 'party' && !(userId && e.sharedWith?.includes(userId))) return null;
   const { gmData: _secret, ...rest } = e;
-  return rest;
+  return { ...rest, sharedWith: [] };
 }
+/** The players a hidden sheet is shown to. An open sheet needs no list. */
+const shownTo = (e: Entity) => (e.visibility === 'party' ? [] : e.sharedWith ?? []);
 
 /** Players do not learn the layout of walls they have not uncovered yet. */
 function publicMap(m: GridMap): GridMap {
   const areas = m.areas.filter((a) => a.shown).map(publicArea);
   if (!m.fogEnabled && !m.vision) return { ...m, areas };
   const revealed = new Set(m.revealed);
-  return { ...m, areas, walls: m.walls.filter((w) => revealed.has(w)), tiles: Object.fromEntries(Object.entries(m.tiles).filter(([k]) => revealed.has(k))) };
+  // A thin wall is known once the cell on either side of it is.
+  const edges = (m.edges ?? []).filter((e) => {
+    const [x, y, side] = e.split(',') as [string, string, string];
+    return revealed.has(`${x},${y}`) || revealed.has(side === 'n' ? `${x},${Number(y) - 1}` : `${Number(x) - 1},${y}`);
+  });
+  return { ...m, areas, edges, walls: m.walls.filter((w) => revealed.has(w)), tiles: Object.fromEntries(Object.entries(m.tiles).filter(([k]) => revealed.has(k))) };
 }
 
 function publicCombat(c: Combat): Combat {
@@ -665,19 +674,19 @@ export class Engine {
     const row = await this.db.get('SELECT * FROM entities WHERE id = ? AND campaign_id = ?', [id, ctx.campaignId]);
     const entity = row ? entityFromRow(row) : null;
     // A hidden entity must look exactly like a missing one to players.
-    if (!entity || (ctx.role !== 'gm' && entity.visibility !== 'party')) throw new HttpError(404, 'Entity not found');
+    if (!entity || (ctx.role !== 'gm' && !publicEntity(entity, ctx.userId))) throw new HttpError(404, 'Entity not found');
     return entity;
   }
 
   async entity(ctx: Ctx, id: string): Promise<Entity> {
     const e = await this.entityRaw(ctx, id);
-    return ctx.role === 'gm' ? e : publicEntity(e)!;
+    return ctx.role === 'gm' ? e : publicEntity(e, ctx.userId)!;
   }
 
   async listEntities(ctx: Ctx, kind?: string): Promise<Entity[]> {
     const rows = await this.db.all('SELECT * FROM entities WHERE campaign_id = ? ORDER BY kind, name', [ctx.campaignId]) as any[];
     const all = rows.map(entityFromRow).filter((e) => !kind || e.kind === kind);
-    return ctx.role === 'gm' ? all : all.map(publicEntity).filter((e): e is Entity => !!e);
+    return ctx.role === 'gm' ? all : all.map((e) => publicEntity(e, ctx.userId)).filter((e): e is Entity => !!e);
   }
 
   /** Insert or replace a row by id. Column order comes from the object, so adding a column is a one-line change. */
@@ -693,14 +702,35 @@ export class Engine {
 
   private saveEntity(e: Entity) {
     return this.upsert('entities', {
-      id: e.id, campaign_id: e.campaignId, kind: e.kind, name: e.name, owner_id: e.ownerId, visibility: e.visibility,
+      id: e.id, campaign_id: e.campaignId, kind: e.kind, name: e.name, owner_id: e.ownerId, visibility: e.visibility, shared_with: JSON.stringify(e.sharedWith ?? []),
       data: JSON.stringify(e.data), body: e.body, gm_data: JSON.stringify(e.gmData ?? {}), updated_at: e.updatedAt,
     });
   }
 
-  private async emitEntity(ctx: Ctx, type: string, e: Entity, wasVisible: boolean) {
-    const pub = publicEntity(e);
-    await this.emit(ctx, type, { entity: e }, pub ? vis({ entity: pub }) : wasVisible ? vis({ id: e.id, removed: true }) : vis(undefined));
+  /** Tells each person what they may know of a sheet that was made or changed. `before` is how it was, if it existed. */
+  private async emitEntity(ctx: Ctx, type: string, e: Entity, before: Entity | null) {
+    const { gmData: _secret, ...open } = e;
+    const pub = { entity: { ...open, sharedWith: [] } };
+    const now = shownTo(e), was = before ? shownTo(before) : [];
+    if (e.visibility === 'party') await this.emit(ctx, type, { entity: e }, vis(pub));
+    else if (before?.visibility === 'party') {
+      // It was open and no longer is: everyone drops it, then those it is still shown to get it back.
+      await this.emit(ctx, type, { entity: e }, vis({ id: e.id, removed: true }));
+      if (now.length) await this.emit(ctx, 'entity.shared', { id: e.id, userIds: now }, { audience: now, publicPayload: pub });
+    } else await this.emit(ctx, type, { entity: e }, now.length ? { audience: now, publicPayload: pub } : vis(undefined));
+    const lost = e.visibility === 'party' ? [] : was.filter((u) => !now.includes(u));
+    if (lost.length) await this.emit(ctx, 'entity.unshared', { id: e.id, userIds: lost }, { audience: lost, publicPayload: { id: e.id, removed: true } });
+  }
+
+  /** The players named, as ids. Only players of this campaign can be shown a hidden sheet. */
+  private async sharedWith(ctx: Ctx, input: unknown): Promise<string[]> {
+    if (!Array.isArray(input) || input.length > 50) throw new HttpError(400, '"sharedWith" must be a list of players');
+    const members = await this.members(ctx.campaignId);
+    return [...new Set(input.map((ref) => {
+      const m = members.find((x) => x.userId === ref || x.username.toLowerCase() === String(ref).toLowerCase());
+      if (!m) throw new HttpError(400, `"${String(ref)}" is not a member of the campaign`);
+      return m.userId;
+    }))];
   }
 
   async createEntity(ctx: Ctx, input: any): Promise<Entity> {
@@ -712,6 +742,7 @@ export class Engine {
       name: str(input.name, 'name', 120),
       ownerId: isGm ? (input.ownerId ?? null) : ctx.userId,
       visibility: isGm ? oneOf(input.visibility ?? 'gm', 'visibility', ['gm', 'party'] as const) : 'party',
+      sharedWith: isGm && input.sharedWith !== undefined ? await this.sharedWith(ctx, input.sharedWith) : [],
       data: mergeData({}, input.data ?? {}, 'data'),
       body: str(input.body ?? '', 'body', MAX_BODY, 0),
       gmData: isGm ? mergeData({}, input.gmData ?? {}, 'gmData') : {},
@@ -721,8 +752,8 @@ export class Engine {
     const template = await this.templateFor(ctx.campaignId, entity.kind);
     if (template) entity.data = derive(template.fields, withDefaults(template.fields, entity.data));
     await this.saveEntity(entity);
-    await this.emitEntity(ctx, 'entity.created', entity, false);
-    return isGm ? entity : publicEntity(entity)!;
+    await this.emitEntity(ctx, 'entity.created', entity, null);
+    return isGm ? entity : publicEntity(entity, ctx.userId)!;
   }
 
   async updateEntity(ctx: Ctx, id: string, patch: any): Promise<Entity> {
@@ -730,7 +761,7 @@ export class Engine {
     const before = await this.entityRaw(ctx, id);
     const isGm = ctx.role === 'gm';
     if (!isGm && before.ownerId !== ctx.userId) throw new HttpError(403, 'You can only edit sheets you own');
-    if (!isGm && (patch.gmData !== undefined || patch.visibility !== undefined || patch.ownerId !== undefined))
+    if (!isGm && (patch.gmData !== undefined || patch.visibility !== undefined || patch.ownerId !== undefined || patch.sharedWith !== undefined))
       throw new HttpError(403, 'Only the game master can change secrets, visibility or ownership');
     const next: Entity = {
       ...before,
@@ -740,6 +771,7 @@ export class Engine {
       body: patch.body === undefined ? before.body : str(patch.body, 'body', MAX_BODY, 0),
       gmData: patch.gmData === undefined ? before.gmData : mergeData(before.gmData ?? {}, patch.gmData, 'gmData'),
       visibility: patch.visibility === undefined ? before.visibility : oneOf(patch.visibility, 'visibility', ['gm', 'party'] as const),
+      sharedWith: patch.sharedWith === undefined ? before.sharedWith : await this.sharedWith(ctx, patch.sharedWith),
       ownerId: patch.ownerId === undefined ? before.ownerId : patch.ownerId,
       updatedAt: Date.now(),
     };
@@ -747,9 +779,9 @@ export class Engine {
     const template = await this.templateFor(ctx.campaignId, next.kind);
     if (template) next.data = derive(template.fields, next.data);
     await this.saveEntity(next);
-    await this.emitEntity(ctx, 'entity.updated', next, before.visibility === 'party');
+    await this.emitEntity(ctx, 'entity.updated', next, before);
     if (next.ownerId !== before.ownerId) await this.refreshVisionFor(ctx, id);
-    return isGm ? next : publicEntity(next)!;
+    return isGm ? next : publicEntity(next, ctx.userId)!;
   }
 
   /** Whose token it is decides whether it lends its eyes to the party, so ownership changes move the view. */
@@ -769,7 +801,7 @@ export class Engine {
     await this.record(ctx.campaignId, 'entities', id);
     await this.db.run('UPDATE tokens SET entity_id = NULL WHERE entity_id = ?', [id]);
     await this.db.run('DELETE FROM entities WHERE id = ?', [id]);
-    await this.emit(ctx, 'entity.deleted', { id }, e.visibility === 'party' ? vis({ id }) : vis(undefined));
+    await this.emit(ctx, 'entity.deleted', { id }, e.visibility === 'party' ? vis({ id }) : e.sharedWith?.length ? { audience: e.sharedWith, publicPayload: { id } } : vis(undefined));
   }
 
   // ---- sheet templates ------------------------------------------------------------------
@@ -809,7 +841,7 @@ export class Engine {
       if (JSON.stringify(data) === JSON.stringify(e.data)) continue;
       const next = { ...e, data, updatedAt: Date.now() };
       await this.saveEntity(next);
-      await this.emitEntity(ctx, 'entity.updated', next, e.visibility === 'party');
+      await this.emitEntity(ctx, 'entity.updated', next, e);
     }
     return template;
   }
@@ -848,7 +880,7 @@ export class Engine {
   private saveMap(m: GridMap) {
     return this.upsert('maps', {
       id: m.id, campaign_id: m.campaignId, parent_id: m.parentId, name: m.name, cols: m.cols, rows: m.rows,
-      background_url: m.backgroundUrl, ambience_track_id: m.ambienceTrackId, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls),
+      background_url: m.backgroundUrl, ambience_track_id: m.ambienceTrackId, fog_enabled: m.fogEnabled ? 1 : 0, revealed: JSON.stringify(m.revealed), walls: JSON.stringify(m.walls), edges: JSON.stringify(m.edges ?? []),
       grid_type: m.gridType, cell_units: m.cellUnits, unit_name: m.unitName, vision: m.vision ? 1 : 0, dark: m.dark ? 1 : 0, grid_shown: m.gridShown === false ? 0 : 1, view: m.view === 'iso' ? 'iso' : 'flat',
       visible: JSON.stringify(m.visible), drawings: JSON.stringify(m.drawings), tiles: JSON.stringify(m.tiles), areas: JSON.stringify(m.areas),
     });
@@ -878,7 +910,7 @@ export class Engine {
       name: str(input.name, 'name', 120), cols: int(input.cols ?? 24, 'cols', 1, 200), rows: int(input.rows ?? 16, 'rows', 1, 200),
       backgroundUrl: input.backgroundUrl ? str(input.backgroundUrl, 'backgroundUrl', 2000) : null,
       ambienceTrackId: input.ambienceTrackId ? (await this.track(ctx, input.ambienceTrackId)).id : null,
-      fogEnabled: !!input.fogEnabled, revealed: [], walls: [],
+      fogEnabled: !!input.fogEnabled, revealed: [], walls: [], edges: [],
       gridType: oneOf(input.gridType ?? 'square', 'gridType', GRID_TYPES),
       cellUnits: input.cellUnits === undefined ? 5 : positive(input.cellUnits, 'cellUnits'),
       unitName: str(input.unitName ?? 'ft', 'unitName', 12, 0),
@@ -919,6 +951,21 @@ export class Engine {
     // Changing the ambience of the map on the table is heard straight away.
     if (next.ambienceTrackId !== before.ambienceTrackId && id === await this.activeMapId(ctx.campaignId)) await this.playAmbience(ctx);
     return saved;
+  }
+
+  /** Adds or removes thin walls: "x,y,n" for the top edge of a cell, "x,y,w" for its left edge. */
+  async setEdges(ctx: Ctx, id: string, edgesIn: unknown, on: boolean): Promise<GridMap> {
+    this.gm(ctx);
+    const map = await this.map(ctx, id);
+    if (!Array.isArray(edgesIn) || edgesIn.length > 40_000) throw new HttpError(400, '"edges" must be a list like ["3,4,n", "3,4,w"]');
+    if (map.gridType !== 'square') throw new HttpError(400, 'Thin walls need a square grid');
+    const set = new Set(map.edges ?? []);
+    for (const edge of edgesIn) {
+      if (!parseEdge(map, edge)) continue;
+      if (on) set.add(edge as string);
+      else set.delete(edge as string);
+    }
+    return await this.commitMap(ctx, { ...map, edges: [...set] });
   }
 
   /** Adds or removes cells from a map layer: 'revealed' (fog of war) or 'walls'. */
@@ -1398,7 +1445,11 @@ export class Engine {
       darkvision: patch.darkvision === undefined ? before.darkvision : int(patch.darkvision, 'darkvision', 0, 200),
       motion: patch.motion === undefined ? before.motion : motion(patch.motion),
     };
-    if (!isGm && blockedCells(map, await this.listTiles(ctx.campaignId), 'blocksMove').includes(cellKey(next.x, next.y))) throw new HttpError(400, 'A wall is in the way');
+    if (!isGm && (next.x !== before.x || next.y !== before.y)) {
+      // A player's token goes only where it could walk: not into a wall, and not past one.
+      const blocked = new Set(blockedCells(map, await this.listTiles(ctx.campaignId), 'blocksMove'));
+      if (blocked.has(cellKey(next.x, next.y)) || !reachable(map, { x: before.x, y: before.y }, blocked).has(cellKey(next.x, next.y))) throw new HttpError(400, 'A wall is in the way');
+    }
     if (next.entityId && next.entityId !== before.entityId) await this.entityRaw(ctx, next.entityId);
     await this.saveToken(next);
     const moved = next.x !== before.x || next.y !== before.y;
@@ -2313,7 +2364,7 @@ export class Engine {
       tiles: (await this.listTiles(ctx.campaignId)).map(({ campaignId: _c, imageUrl: _u, ...t }) => t),
       // Tracks travel as settings that point at an uploaded file; the audio itself stays on the server it was uploaded to.
       tracks: (await this.listTracks(ctx)).map(({ campaignId: _c, url: _u, ...t }) => t),
-      entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, ...e }) => e),
+      entities: (await this.listEntities(ctx)).map(({ campaignId: _c, updatedAt: _u, ownerId: _o, sharedWith: _s, ...e }) => e),
       maps: (await this.listMapsRaw(ctx.campaignId)).map(({ campaignId: _c, ...m }) => m),
       tokens: (await this.listTokens(ctx)).map(({ campaignId: _c, ...t }) => t),
       combat: await this.combat(ctx.campaignId),
@@ -2339,7 +2390,7 @@ export class Engine {
       if (s.status !== 'planned') await this.db.run("UPDATE sessions SET status = 'done' WHERE id = ?", [created.id]);
     }
     for (const t of file.templates ?? []) await this.saveTemplate(ctx, t);
-    for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null })).id);
+    for (const e of file.entities ?? []) ids.set(e.id, (await this.createEntity(ctx, { ...e, ownerId: null, sharedWith: undefined })).id);
     // What a sheet carries is a list of other sheets, which have new ids now.
     for (const e of file.entities ?? []) {
       const held = itemsOf(e.data);
@@ -2354,6 +2405,7 @@ export class Engine {
       ids.set(m.id, created.id);
       await this.setCells(ctx, created.id, 'revealed', m.revealed ?? [], true);
       await this.setCells(ctx, created.id, 'walls', m.walls ?? [], true);
+      if (m.edges?.length && created.gridType === 'square') await this.setEdges(ctx, created.id, m.edges, true);
       if (m.tiles && Object.keys(m.tiles).length) await this.setTileMap(ctx, created.id, m.tiles, ids);
       if (m.areas?.length) await this.setAreas(ctx, created.id, m.areas);
     }

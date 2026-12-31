@@ -74,33 +74,91 @@ export function cellPath(type: GridType, x: number, y: number): string {
   return `${d}z`;
 }
 
-type MapShape = Pick<GridMap, 'gridType' | 'cols' | 'rows' | 'walls'>;
+type MapShape = Pick<GridMap, 'gridType' | 'cols' | 'rows' | 'walls'> & { edges?: string[] };
+
+/** The name of the edge two cells share: "x,y,n" for the top of a cell, "x,y,w" for its left. Null if they are not side by side. */
+export function edgeBetween(a: Cell, b: Cell): string | null {
+  if (a.x === b.x && Math.abs(a.y - b.y) === 1) return `${a.x},${Math.max(a.y, b.y)},n`;
+  if (a.y === b.y && Math.abs(a.x - b.x) === 1) return `${Math.max(a.x, b.x)},${a.y},w`;
+  return null;
+}
+
+const EDGE = /^(\d+),(\d+),([nw])$/;
+/** Reads "x,y,n" or "x,y,w" if it names an edge on this map. */
+export function parseEdge(map: Pick<GridMap, 'cols' | 'rows'>, edge: unknown): { x: number; y: number; side: 'n' | 'w' } | null {
+  const m = typeof edge === 'string' ? EDGE.exec(edge) : null;
+  if (!m) return null;
+  const x = Number(m[1]), y = Number(m[2]), side = m[3] as 'n' | 'w';
+  return x <= map.cols - (side === 'n' ? 1 : 0) && y <= map.rows - (side === 'w' ? 1 : 0) ? { x, y, side } : null;
+}
+
+/**
+ * Whether a thin wall lies between two cells that touch. Going diagonally means passing a corner:
+ * that is blocked only when both ways round the corner are.
+ */
+export function edgeBlocks(edges: Set<string>, a: Cell, b: Cell): boolean {
+  if (!edges.size) return false;
+  const direct = edgeBetween(a, b);
+  if (direct) return edges.has(direct);
+  if (Math.abs(a.x - b.x) !== 1 || Math.abs(a.y - b.y) !== 1) return false;
+  const viaX = { x: b.x, y: a.y }, viaY = { x: a.x, y: b.y };
+  const shut = (via: Cell) => edges.has(edgeBetween(a, via)!) || edges.has(edgeBetween(via, b)!);
+  return shut(viaX) && shut(viaY);
+}
+
+/**
+ * Every cell that can be walked to from `from` without entering a blocked cell or crossing a thin
+ * wall, as "x,y" keys. Used to stop players' tokens passing through walls.
+ */
+export function reachable(map: MapShape, from: Cell, blocked: Set<string>): Set<string> {
+  const edges = new Set(map.gridType === 'square' ? map.edges ?? [] : []);
+  const seen = new Set<string>([cellKey(from.x, from.y)]);
+  const queue = [from];
+  while (queue.length) {
+    const at = queue.pop()!;
+    for (const n of neighbours(map.gridType, at)) {
+      const k = cellKey(n.x, n.y);
+      if (n.x < 0 || n.y < 0 || n.x >= map.cols || n.y >= map.rows || seen.has(k) || blocked.has(k) || edgeBlocks(edges, at, n)) continue;
+      seen.add(k);
+      queue.push(n);
+    }
+  }
+  return seen;
+}
 
 /**
  * True when nothing blocks the straight line between two cell centres. The line is sampled a
- * quarter of a cell at a time. A wall is itself visible: only walls strictly between block.
+ * quarter of a cell at a time. A wall is itself visible: only walls strictly between block. A thin
+ * wall blocks whenever the line crosses it.
  */
-export function lineOfSight(map: MapShape, from: Cell, to: Cell, walls: Set<string> = new Set(map.walls)): boolean {
+export function lineOfSight(map: MapShape, from: Cell, to: Cell, walls: Set<string> = new Set(map.walls), edges: Set<string> = edgeSet(map)): boolean {
   const a = cellCenter(map.gridType, from.x, from.y);
   const b = cellCenter(map.gridType, to.x, to.y);
   const steps = Math.ceil(Math.hypot(b.px - a.px, b.py - a.py) * 4);
-  for (let i = 1; i < steps; i++) {
+  let prev = from;
+  for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    const c = cellAt(map.gridType, a.px + (b.px - a.px) * t, a.py + (b.py - a.py) * t);
+    const c = i === steps ? to : cellAt(map.gridType, a.px + (b.px - a.px) * t, a.py + (b.py - a.py) * t);
+    if (c.x !== prev.x || c.y !== prev.y) {
+      if (edgeBlocks(edges, prev, c)) return false;
+      prev = c;
+    }
     if ((c.x === to.x && c.y === to.y) || (c.x === from.x && c.y === from.y)) continue;
     if (walls.has(cellKey(c.x, c.y))) return false;
   }
   return true;
 }
 
+const edgeSet = (map: MapShape) => new Set(map.gridType === 'square' ? map.edges ?? [] : []);
+
 /** Every cell within `radius` steps that has line of sight from `origin`, as "x,y" keys. */
-export function fieldOfView(map: MapShape, origin: Cell, radius: number, walls: Set<string> = new Set(map.walls)): Set<string> {
+export function fieldOfView(map: MapShape, origin: Cell, radius: number, walls: Set<string> = new Set(map.walls), edges: Set<string> = edgeSet(map)): Set<string> {
   const r = Math.min(Math.max(0, Math.floor(radius)), MAX_SIGHT);
   const seen = new Set<string>([cellKey(origin.x, origin.y)]);
   for (let y = Math.max(0, origin.y - r); y <= Math.min(map.rows - 1, origin.y + r); y++)
     for (let x = Math.max(0, origin.x - r - 1); x <= Math.min(map.cols - 1, origin.x + r + 1); x++) {
       const c = { x, y };
-      if (cellDistance(map.gridType, origin, c) <= r && lineOfSight(map, origin, c, walls)) seen.add(cellKey(x, y));
+      if (cellDistance(map.gridType, origin, c) <= r && lineOfSight(map, origin, c, walls, edges)) seen.add(cellKey(x, y));
     }
   return seen;
 }
@@ -111,15 +169,16 @@ export function fieldOfView(map: MapShape, origin: Cell, radius: number, walls: 
  */
 export function partyVision(map: MapShape & Pick<GridMap, 'dark'>, viewers: Token[], lights: Token[]): Set<string> {
   const walls = new Set(map.walls);
+  const edges = edgeSet(map);
   const visible = new Set<string>();
   let lit: Set<string> | null = null;
   if (map.dark) {
     lit = new Set();
-    for (const l of lights) if (l.light > 0) for (const k of fieldOfView(map, l, l.light, walls)) lit.add(k);
+    for (const l of lights) if (l.light > 0) for (const k of fieldOfView(map, l, l.light, walls, edges)) lit.add(k);
   }
   for (const v of viewers) {
     const origin = { x: v.x, y: v.y };
-    for (const k of fieldOfView(map, origin, v.sight > 0 ? v.sight : MAX_SIGHT, walls)) {
+    for (const k of fieldOfView(map, origin, v.sight > 0 ? v.sight : MAX_SIGHT, walls, edges)) {
       if (lit && !lit.has(k)) {
         const [x, y] = k.split(',').map(Number) as [number, number];
         if (cellDistance(map.gridType, origin, { x, y }) > v.darkvision) continue;

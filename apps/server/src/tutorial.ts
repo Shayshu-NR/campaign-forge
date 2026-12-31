@@ -271,7 +271,7 @@ Choose the **Areas** tool and drag to mark out cells, then give the area a name 
 - **Add a map** takes a Universal VTT file (.dd2vtt or .uvtt), which map makers such as Dungeondraft export. The picture, the grid and the walls arrive together.
 - For any other picture, **Map settings** has "Walls from the picture": it walls off the cells that are mostly dark, which on most drawn maps is the rock and the walls. Check the result and tidy it with the Wall tools.
 
-Walls here are whole cells. A thin wall with floor on both sides has no cell to stand in, so the import tells you how many it left for you to place.
+A wall is either a whole cell (the **Wall** tool) or a thin wall along the line between two cells (the **Thin wall** tool: drag along a grid line, and start on a wall that is there to take walls down). Both stop sight, and players' tokens cannot be moved past either. An imported file's walls become whichever fits.
 
 ## Floors
 

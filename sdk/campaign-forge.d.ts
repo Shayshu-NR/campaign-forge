@@ -17,7 +17,10 @@ interface Actor { type: 'user' | 'script' | 'system'; id: string; name: string }
 
 interface Entity {
   id: string; campaignId: string; kind: string; name: string; ownerId: string | null;
-  visibility: 'gm' | 'party'; data: Record<string, Json>;
+  visibility: 'gm' | 'party';
+  /** Ids of the players a 'gm' sheet is shown to all the same. */
+  sharedWith?: string[];
+  data: Record<string, Json>;
   /** Notes in Markdown. `[[Sheet name]]` links to another sheet. */
   body: string;
   /** Secret fields. Missing in a player's script. */
@@ -25,6 +28,8 @@ interface Entity {
 }
 interface EntityInput {
   name: string; kind?: string; ownerId?: string | null; visibility?: 'gm' | 'party';
+  /** Players (ids or usernames) to show a 'gm' sheet to. */
+  sharedWith?: string[];
   data?: Record<string, Json>; gmData?: Record<string, Json>; body?: string;
 }
 /** `data` and `gmData` are merged into the sheet key by key; a null value removes the key. */
@@ -35,6 +40,8 @@ interface GridMap {
   backgroundUrl: string | null; fogEnabled: boolean;
   /** Cells as "x,y" strings. */
   revealed: string[]; walls: string[];
+  /** Thin walls along cell edges: "x,y,n" is the top edge of cell x,y and "x,y,w" its left edge. */
+  edges: string[];
   gridType: 'square' | 'hex';
   /** What one cell measures, such as 5 "ft". */
   cellUnits: number; unitName: string;
@@ -607,6 +614,9 @@ declare const maps: {
   /** Cover cells in fog again. */
   hide(id: string, cells: Cell[]): GridMap;
   addWalls(id: string, cells: Cell[]): GridMap;
+  /** Thin walls along cell edges, on square grids: "x,y,n" is the top edge of cell x,y and "x,y,w" its left edge. */
+  addThinWalls(id: string, edges: string[]): GridMap;
+  removeThinWalls(id: string, edges: string[]): GridMap;
   removeWalls(id: string, cells: Cell[]): GridMap;
   draw(id: string, drawing: DrawingInput): Drawing;
   /** Erases one drawing, or every drawing on the map when no id is given. */

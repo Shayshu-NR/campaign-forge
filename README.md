@@ -38,9 +38,10 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   `examples/campaigns/isometric-crypt.campaign.json` is a small one to import and try.
 - **Whole campaigns in one file**: export a campaign with its pictures and sounds and import it
   on another server. Notes and sheets can show uploaded pictures.
-- **Live table**: a shared square or hex map with tokens, walls, fog of war, line of sight and
-  light, drawing and measuring tools, an initiative tracker, and a dice and chat log, synced to
-  everyone as it happens.
+- **Live table**: a shared square or hex map with tokens, walls that fill cells or run thin along
+  their edges, fog of war, line of sight and light, drawing and measuring tools, an initiative
+  tracker, dice that tumble across the map, and a dice and chat log, synced to everyone as it
+  happens.
 - **The party at a glance**: beside the map, a list of who is playing, who is connected right
   now, and each character's hit points, armour and level (read from the sheet fields `hp`,
   `hp_max`, `ac` and `level`). Click a character to read their sheet without leaving the table.
@@ -66,7 +67,8 @@ game than click through it. It works with any game system: D&D, Pathfinder, or y
   your token to where it lands. Scripts can listen for an ability on one character and take it
   from there.
 - **Roles and secrets**: game masters, players and spectators. Hidden tokens, GM-only sheets and
-  secret fields are filtered on the server, so they never reach a player's browser.
+  secret fields are filtered on the server, so they never reach a player's browser. A hidden
+  sheet can be shown to chosen players only: a handout, or a secret for one of them.
 - **Sheets for anything**: characters, monsters, items, places and quests are free-form sheets.
   Templates give a kind of sheet typed fields, formulas (`floor((@str - 10) / 2)`) and roll
   buttons. Every sheet has notes that link to other sheets with `[[their name]]`.

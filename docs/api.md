@@ -57,7 +57,7 @@ unless noted. "GM" means a game master of the campaign; "admin" means a server a
 
 | Method and path | Does | Who |
 |---|---|---|
-| `GET`, `POST /campaigns/:cid/entities` | List (`?kind=`); create (`{ name, kind?, data?, gmData?, body?, visibility?, ownerId? }`) | Member; players create sheets they own |
+| `GET`, `POST /campaigns/:cid/entities` | List (`?kind=`); create (`{ name, kind?, data?, gmData?, body?, visibility?, sharedWith?, ownerId? }`). `sharedWith` lists players (ids or usernames) who can read a `gm` sheet all the same, without its `gmData`; only game masters set or see it | Member; players create sheets they own |
 | `GET`, `PATCH`, `DELETE /campaigns/:cid/entities/:id` | Read, merge-update, delete | Owner or GM to write |
 | `GET /campaigns/:cid/templates` | The templates, one per kind of sheet | Member |
 | `POST /campaigns/:cid/templates`, `PUT …/templates/:id` | `{ kind, name, fields: [{ key, label, type, group?, default?, options?, formula? }] }`. Types: `number`, `text`, `longtext`, `boolean`, `select`, `formula`, `dice`. | GM |
@@ -118,6 +118,7 @@ A quest is a sheet of kind `quest` with `data.status` (`open`, `done`, `failed`)
 | `GET`, `POST /campaigns/:cid/maps` | List; create (`{ name, cols, rows, gridType?: "square" \| "hex", cellUnits?, unitName?, parentId?, backgroundUrl?, ambienceTrackId?, fogEnabled?, vision?, dark? }`) | GM to write |
 | | Maps also take `view: "flat" \| "iso"` and `gridShown`. `iso` draws a square grid as seen from an angle, with tokens standing on it; distances, walls and sight are unchanged. `gridShown: false` hides the grid's lines over a picture that was not drawn to one. | |
 | `GET`, `PATCH`, `DELETE /campaigns/:cid/maps/:id` | Read, update, delete | GM to write |
+| `POST /campaigns/:cid/maps/:id/edges` | `{ edges: ["3,4,n", "3,4,w"], on: true \| false }`: thin walls along cell edges, on square grids. `x,y,n` is the top edge of cell x,y and `x,y,w` its left edge. They block sight, and players' tokens cannot be moved past them. | GM |
 | `POST /campaigns/:cid/maps/:id/cells` | `{ layer: "revealed" \| "walls", cells: [[x, y], ...], on: true \| false }` | GM |
 | `POST /campaigns/:cid/maps/:id/tiles` | `{ tile, cells }`. Paints a tile (its id or name) onto cells; `tile: null` clears them. | GM |
 | `GET`, `POST /campaigns/:cid/maps/:id/areas`, `PATCH`, `DELETE …/areas/:area` | An area: `{ name, color?, cells, shown?, clickable?, reach?, trips?: "party" \| "anyone", actions? }`. `:area` is an id or a name. | GM |

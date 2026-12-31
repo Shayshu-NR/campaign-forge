@@ -638,3 +638,42 @@ label.button { flex: none; width: auto; display: inline-flex; align-items: cente
 .mod-buttons { flex-wrap: wrap; gap: 6px; }
 .mod-sheet { display: grid; gap: 10px; }
 .mod-sheet .mod-panel { border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }
+
+/* Walls that run along the edges of cells */
+.thin-walls { fill: none; stroke: var(--wall); stroke-width: 0.14; stroke-linecap: round; pointer-events: none; }
+.thin-walls.drawing { stroke: var(--accent); stroke-width: 0.18; opacity: 0.85; }
+.thin-walls.drawing.removing { stroke: var(--danger, #e5484d); stroke-dasharray: 0.12 0.2; }
+.board.tool-edge { cursor: crosshair; }
+
+/* Dice thrown across the corner of the map */
+.table-layout, .display { position: relative; }
+.dice-tray { position: absolute; left: 20px; bottom: 76px; z-index: 6; display: grid; gap: 10px; justify-items: start; max-width: min(560px, 60%); cursor: pointer; }
+.display .dice-tray { bottom: 110px; left: 32px; }
+.dice-thrown { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; perspective: 600px; }
+.die { width: 64px; height: 64px; display: block; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.45)); animation: die-tumble 800ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+.die svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.die-body { fill: var(--paper); stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; }
+.die-facets { fill: none; stroke: var(--ink); stroke-width: 1.5; opacity: 0.28; }
+.die-number { font: 700 34px var(--display, inherit); fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
+.die.dropped { opacity: 0.45; }
+.die.settled.best .die-body { fill: var(--accent); }
+.die.settled.best .die-number { fill: var(--accent-ink, #fff); }
+.die.settled.worst .die-body { fill: var(--danger, #e5484d); }
+.die.settled.worst .die-number { fill: #fff; }
+.dice-more { color: var(--board-ink, #fff); font-weight: 600; }
+.dice-total { margin: 0; display: flex; gap: 12px; align-items: baseline; padding: 6px 14px; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 4px; animation: dice-total 260ms ease-out both; }
+.dice-total strong { font-size: 1.6rem; line-height: 1; }
+@keyframes die-tumble {
+  0% { transform: translate3d(-140px, -90px, 0) rotateX(calc(var(--spin) * 540deg)) rotateY(420deg) rotateZ(calc(var(--spin) * -200deg)) scale(0.6); opacity: 0; }
+  20% { opacity: 1; }
+  70% { transform: translate3d(6px, 4px, 0) rotateX(calc(var(--spin) * 30deg)) rotateY(-20deg) rotateZ(calc(var(--spin) * 12deg)) scale(1.06); }
+  100% { transform: none; }
+}
+@keyframes dice-total { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .die, .dice-total { animation: none; } }
+@media (max-width: 760px) { .dice-tray { bottom: auto; top: 12px; left: 12px; max-width: 90%; } .die { width: 48px; height: 48px; } }
+
+.share-with { border: 1px solid var(--rule); border-radius: 4px; padding: 10px 14px; margin: 0; display: grid; gap: 6px; }
+.share-with legend { padding: 0 6px; font-weight: 600; }
+.share-with .row { flex-wrap: wrap; gap: 6px 18px; }
+.share-with p { margin: 0; }

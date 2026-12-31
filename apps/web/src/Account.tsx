@@ -3,6 +3,18 @@ import type { User } from '@campaign-forge/core';
 import { api } from './api';
 import { useAction } from './App';
 import { Appearance } from './Theme';
+import { useAnimatedDice } from './Dice';
+
+function DicePreference() {
+  const [on, setOn] = useAnimatedDice();
+  return (
+    <section>
+      <h2>Dice</h2>
+      <label className="check"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />Show dice tumbling across the map when someone rolls</label>
+      <p className="muted">This is remembered on this browser. The log shows every roll either way.</p>
+    </section>
+  );
+}
 
 type Row = User & { createdAt: number };
 
@@ -38,6 +50,7 @@ export function Account({ user, onSignOut }: { user: User; onSignOut: () => void
       </header>
       <main className="settings">
         <Appearance />
+        <DicePreference />
         <section>
           <h2>Change password</h2>
           <form className="stack" onSubmit={change}>

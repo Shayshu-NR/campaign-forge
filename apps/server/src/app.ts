@@ -253,6 +253,7 @@ export async function buildApp(options: AppOptions): Promise<App> {
   app.patch('/api/campaigns/:cid/maps/:id', inCampaign((ctx, req) => engine.updateMap(ctx, p(req).id, body(req))));
   app.post('/api/campaigns/:cid/maps/:id/cells', inCampaign((ctx, req) =>
     engine.setCells(ctx, p(req).id, body(req).layer, body(req).cells, body(req).on !== false)));
+  app.post('/api/campaigns/:cid/maps/:id/edges', inCampaign((ctx, req) => engine.setEdges(ctx, p(req).id, body(req).edges, body(req).on !== false)));
   app.post('/api/campaigns/:cid/maps/:id/tiles', inCampaign((ctx, req) => engine.paintTiles(ctx, p(req).id, body(req).tile, body(req).cells)));
   app.get('/api/campaigns/:cid/maps/:id/areas', inCampaign((ctx, req) => engine.listAreas(ctx, p(req).id)));
   app.post('/api/campaigns/:cid/maps/:id/areas', inCampaign((ctx, req) => engine.saveArea(ctx, p(req).id, body(req))));

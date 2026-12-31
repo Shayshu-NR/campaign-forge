@@ -57,6 +57,8 @@ export interface Entity {
   ownerId: string | null;
   /** 'gm' entities are invisible to players; 'party' entities are visible to everyone in the campaign. */
   visibility: 'gm' | 'party';
+  /** Players who can read a 'gm' sheet all the same: a handout or a secret for them alone. Sent only to game masters. */
+  sharedWith?: string[];
   data: Data;
   /** Notes in a small Markdown dialect, with [[Sheet name]] links to other sheets. */
   body: string;
@@ -81,6 +83,11 @@ export interface GridMap {
   revealed: string[];
   /** Blocked cells as "x,y" keys. Walls stop players' tokens and block line of sight. */
   walls: string[];
+  /**
+   * Thin walls, which run along the edges of cells rather than filling them. "x,y,n" is the top
+   * edge of cell x,y and "x,y,w" its left edge. Square grids only.
+   */
+  edges?: string[];
   gridType: 'square' | 'hex';
   /** What one cell measures, for the ruler: 5 "ft", 1.5 "m", 1 "sq". */
   cellUnits: number;

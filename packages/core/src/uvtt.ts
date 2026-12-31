@@ -2,11 +2,10 @@
  * Reads a Universal VTT map file (.dd2vtt, .uvtt, .df2vtt), as exported by Dungeondraft and other
  * map makers: a picture with its grid already worked out, and the walls drawn as lines.
  *
- * Walls here are whole cells, not lines, so the lines are turned into cells: every cell a wall
- * runs through is blocked, and where a wall runs along the edge between floor and what lies
- * beyond it, the cell beyond is blocked. A thin wall with floor on both sides has no cell to
- * stand in and is left open; the import counts those so the game master can place them by hand.
- * That includes the outer walls of a building whose door opens onto ground people can walk on.
+ * The lines become walls of both kinds: every cell a wall runs through is blocked, and where a
+ * wall runs along the edge between floor and what lies beyond it, the cell beyond is blocked. A
+ * wall with floor on both sides becomes a thin wall on the edge between the two cells. That
+ * includes the outer walls of a building whose door opens onto ground people can walk on.
  */
 
 export interface UvttImport {
@@ -18,7 +17,9 @@ export interface UvttImport {
   image: { mime: string; base64: string } | null;
   doors: number;
   lights: number;
-  /** Stretches of wall, in cells, with floor on both sides, which cells cannot show. */
+  /** Thin walls, with floor on both sides: "x,y,n" for the top edge of a cell, "x,y,w" for its left. */
+  edges: string[];
+  /** How many thin walls there are. */
   thin: number;
 }
 
@@ -130,8 +131,8 @@ export function readUvtt(input: unknown): UvttImport {
     const order = sizes.map((n, i) => i).sort((a, b) => sizes[b]! - sizes[a]!);
     floor.add(order.find((i) => !edge[i]) ?? order[0]!);
   }
-  // 5. Along the edge of the floor, the cell on the far side of a wall is blocked. Walls between two floors stay open and are counted.
-  let thin = 0;
+  // 5. Along the edge of the floor, the cell on the far side of a wall is blocked. Walls between two floors become thin walls on the edge between the cells.
+  const edges = new Set<string>();
   if (segments.length) {
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
@@ -142,12 +143,12 @@ export function readUvtt(input: unknown): UvttImport {
           if (!inMap(nx, ny) || !cut(x, y, nx, ny)) continue;
           const there = room[ny * cols + nx]!;
           if (there >= 0 && !floor.has(there)) walls.add(`${nx},${ny}`);
-          else if (there >= 0 && (dx === 1 || dy === 1)) thin++;
+          else if (there >= 0 && (dx === 1 || dy === 1)) edges.add(dx === 1 ? `${nx},${ny},w` : `${nx},${ny},n`);
         }
       }
     }
   }
   const image = typeof f.image === 'string' && f.image.length > 100 ? f.image.replace(/^data:[^,]*,/, '') : null;
   const mime = !image ? '' : image.startsWith('/9j/') ? 'image/jpeg' : image.startsWith('UklGR') ? 'image/webp' : 'image/png';
-  return { cols, rows, walls: [...walls], image: image ? { mime, base64: image } : null, doors, lights: lights.length, thin };
+  return { cols, rows, walls: [...walls], edges: [...edges], image: image ? { mime, base64: image } : null, doors, lights: lights.length, thin: edges.size };
 }

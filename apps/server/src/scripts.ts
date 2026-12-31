@@ -329,6 +329,7 @@ export class ScriptRunner {
       }
       case 'maps.create': return await e.createMap(ctx, a);
       case 'maps.update': return await e.updateMap(ctx, a.id, a.patch ?? {});
+      case 'maps.edges': return await e.setEdges(ctx, a.id, a.edges, !!a.on);
       case 'maps.cells': return await e.setCells(ctx, a.id, a.layer, a.cells, !!a.on);
       case 'maps.tiles': return await e.paintTiles(ctx, a.id, a.tile, a.cells);
       case 'maps.areas': return await e.listAreas(ctx, a.id);

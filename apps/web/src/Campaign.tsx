@@ -14,6 +14,7 @@ import { PartyPanel, SheetDrawer } from './Party';
 import { SoundControl } from './Sound';
 import { Quests, QuestsPanel } from './Progress';
 import { ModTablePanels, ModUiProvider } from './ModUi';
+import { DiceTray } from './Dice';
 
 export interface PanelProps {
   snap: Snapshot;
@@ -56,6 +57,7 @@ function Display({ id }: { id: string }) {
   return (
     <div className="display">
       <Board snap={snap} base={`/campaigns/${id}`} lastEvent={lastEvent} readOnly display />
+      <DiceTray lastEvent={lastEvent} />
       {combat.active && (
         <ol className="display-order" aria-label={`Initiative, round ${combat.round}`}>
           <li className="display-round">Round {combat.round}</li>
@@ -117,6 +119,7 @@ function CampaignPages({ id, tab, sub, onSignOut }: { id: string; tab: string; s
       {current === 'table' && (
         <div className="table-layout">
           <Board {...props} />
+          <DiceTray lastEvent={lastEvent} />
           <SheetDrawer {...props} sheetId={openSheet} onClose={() => setOpenSheet(null)} />
           <aside className="side">
             <PartyPanel {...props} openSheet={openSheet} onOpenSheet={setOpenSheet} />

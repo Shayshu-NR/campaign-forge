@@ -118,6 +118,8 @@ const PRELUDE = `
       hide: (id, cells) => call('maps.cells', { id, layer: 'revealed', cells, on: false }),
       addWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: true }),
       removeWalls: (id, cells) => call('maps.cells', { id, layer: 'walls', cells, on: false }),
+      addThinWalls: (id, edges) => call('maps.edges', { id, edges, on: true }),
+      removeThinWalls: (id, edges) => call('maps.edges', { id, edges, on: false }),
       remove: (id) => call('maps.remove', { id }),
       setTiles: (id, cells, tile) => call('maps.tiles', { id, cells, tile: tile === undefined ? null : tile }),
       areas: (id) => call('maps.areas', { id }),

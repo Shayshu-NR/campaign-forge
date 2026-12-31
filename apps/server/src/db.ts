@@ -359,6 +359,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE mods ADD COLUMN ui TEXT NOT NULL DEFAULT '{}';
   ALTER TABLE mods ADD COLUMN panel_state TEXT NOT NULL DEFAULT '{}';
   `,
+  // 20: sheets shown to chosen players, and thin walls along the edges of cells
+  `
+  ALTER TABLE entities ADD COLUMN shared_with TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE maps ADD COLUMN edges TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 const statements = (sql: string) => sql.split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);

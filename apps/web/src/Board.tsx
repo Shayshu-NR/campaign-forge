@@ -8,7 +8,7 @@ import { MotionEditor, TokenPiece } from './Tokens';
 import { Modal } from './Modal';
 import type { PanelProps } from './Campaign';
 
-type Tool = 'move' | 'measure' | 'draw' | 'erase' | 'reveal' | 'hide' | 'wall' | 'unwall' | 'tile' | 'area';
+type Tool = 'move' | 'measure' | 'draw' | 'erase' | 'reveal' | 'hide' | 'wall' | 'unwall' | 'edge' | 'tile' | 'area';
 const TOOLS: { id: Tool; label: string; hint: string; gm: boolean }[] = [
   { id: 'move', label: 'Move', hint: 'Drag tokens', gm: false },
   { id: 'measure', label: 'Measure', hint: 'Drag to measure a distance', gm: false },
@@ -18,12 +18,27 @@ const TOOLS: { id: Tool; label: string; hint: string; gm: boolean }[] = [
   { id: 'hide', label: 'Fog', hint: 'Drag to cover cells in fog', gm: true },
   { id: 'wall', label: 'Wall', hint: 'Drag to draw walls. Hold Shift to fill a rectangle.', gm: true },
   { id: 'unwall', label: 'Erase wall', hint: 'Drag to remove walls', gm: true },
+  { id: 'edge', label: 'Thin wall', hint: 'Drag along the lines between cells to raise a thin wall. Start on one that is there to take walls down.', gm: true },
   { id: 'tile', label: 'Tiles', hint: 'Drag to paint a tile from your tile set. Hold Shift to fill a rectangle.', gm: true },
   { id: 'area', label: 'Areas', hint: 'Drag to mark out an area that reacts to tokens and clicks. Hold Shift to fill a rectangle.', gm: true },
 ];
 const PAINT: Partial<Record<Tool, { layer: 'revealed' | 'walls'; on: boolean }>> = {
   reveal: { layer: 'revealed', on: true }, hide: { layer: 'revealed', on: false },
   wall: { layer: 'walls', on: true }, unwall: { layer: 'walls', on: false },
+};
+/** The edge of a cell nearest a point on the map, if the point is close to one: "x,y,n" or "x,y,w". */
+function edgeNear(px: number, py: number, cols: number, rows: number): string | null {
+  const dx = Math.abs(px - Math.round(px)), dy = Math.abs(py - Math.round(py));
+  // Near a corner it is anyone's guess which line was meant, so nothing is picked there.
+  if (Math.min(dx, dy) > 0.3 || Math.max(dx, dy) < 0.2) return null;
+  const x = dx < dy ? Math.round(px) : Math.floor(px), y = dx < dy ? Math.floor(py) : Math.round(py);
+  if (x < 0 || y < 0 || x > cols - (dx < dy ? 0 : 1) || y > rows - (dx < dy ? 1 : 0)) return null;
+  return `${x},${y},${dx < dy ? 'w' : 'n'}`;
+}
+const edgesPath = (edges: Iterable<string>) => {
+  let d = '';
+  for (const e of edges) { const [x, y, side] = e.split(','); d += `M${x} ${y}${side === 'n' ? 'h1' : 'v1'}`; }
+  return d;
 };
 const SHAPES: Drawing['kind'][] = ['freehand', 'line', 'rect', 'circle', 'text'];
 const SHAPE_LABEL: Record<Drawing['kind'], string> = { freehand: 'Freehand', line: 'Line', rect: 'Box', circle: 'Circle', text: 'Text' };
@@ -66,6 +81,8 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [paint, setPaint] = useState<Set<string> | null>(null);
   const paintFrom = useRef({ x: 0, y: 0 });
+  // Thin walls being drawn, and whether this drag raises them or takes them down.
+  const [edging, setEdging] = useState<{ edges: Set<string>; on: boolean } | null>(null);
   const [effect, setEffect] = useState<'distance' | TemplateShape>('distance');
   const [ruler, setRuler] = useState<{ from: { x: number; y: number }; to: { x: number; y: number }; live: boolean } | null>(null);
   const [shape, setShape] = useState<Drawing['kind']>('freehand');
@@ -177,6 +194,10 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
       paintFrom.current = c;
       setPaint(new Set([cellKey(c.x, c.y)]));
     }
+    else if (tool === 'edge' && isGm) {
+      const first = edgeNear(px, py, map.cols, map.rows);
+      setEdging({ edges: new Set(first ? [first] : []), on: !(first && map.edges?.includes(first)) });
+    }
     else if (tool === 'measure') setRuler({ from: c, to: c, live: true });
     else if (tool === 'draw' && canWrite) {
       if (shape === 'text') {
@@ -198,6 +219,10 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
         for (let y = Math.min(a.y, c.y); y <= Math.max(a.y, c.y); y++) for (let x = Math.min(a.x, c.x); x <= Math.max(a.x, c.x); x++) box.add(cellKey(x, y));
         setPaint(box);
       } else if (!paint.has(k)) setPaint(new Set(paint).add(k));
+    } else if (edging) {
+      const { px, py } = pointAt(e);
+      const near = edgeNear(px, py, map.cols, map.rows);
+      if (near && !edging.edges.has(near)) setEdging({ ...edging, edges: new Set(edging.edges).add(near) });
     } else if (ruler?.live) setRuler({ ...ruler, to: c });
     else if (sketch) {
       const { px, py } = pointAt(e);
@@ -221,6 +246,10 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
           run(async () => setAreaId((await api('POST', `${base}/maps/${map.id}/areas`, { name, cells })).id));
         }
       } else run(() => api('POST', `${base}/maps/${map.id}/cells`, { ...PAINT[tool], cells }));
+    } else if (edging) {
+      const { edges, on } = edging;
+      setEdging(null);
+      if (edges.size) run(() => api('POST', `${base}/maps/${map.id}/edges`, { edges: [...edges], on }));
     } else if (ruler?.live) setRuler({ ...ruler, live: false });
     else if (sketch) {
       const points = sketch;
@@ -275,7 +304,7 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
           </div>
         )}
         <div className="tools" role="toolbar" aria-label="Map tools">
-          {TOOLS.filter((t) => (isGm || !t.gm) && (canWrite || t.id === 'measure' || (t.id === 'move' && !readOnly))).map((t) => (
+          {TOOLS.filter((t) => (isGm || !t.gm) && (t.id !== 'edge' || type === 'square') && (canWrite || t.id === 'measure' || (t.id === 'move' && !readOnly))).map((t) => (
             <button key={t.id} title={t.hint} aria-pressed={tool === t.id} onClick={() => { setTool(t.id); setRuler(null); }}>{t.label}</button>
           ))}
         </div>
@@ -343,7 +372,7 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
       )}
       <div className="board-scroll" ref={scroller}>
         <svg ref={svg} className={`board tool-${tool} ${iso ? 'iso' : ''}`} viewBox={`0 0 ${screen.width} ${screen.height}`} width={screen.width * zoom} height={screen.height * zoom}
-          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => paint && onUp()}>
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (paint || edging) && onUp()}>
           <defs>
             <pattern id="grid" width="1" height="1" patternUnits="userSpaceOnUse">
               <path d="M1 0H0V1" className="grid-line" />
@@ -365,6 +394,8 @@ export function Board({ snap, base, lastEvent, readOnly, display }: PanelProps &
           {[...tileCells].map(([id, cells]) => <path key={id} d={cellsPath(cells)} className="tile" fill={tilesById.get(id)!.imageUrl ? `url(#tile-${id})` : tilesById.get(id)!.color} />)}
           {map.gridShown !== false && (type === 'hex' ? <path d={hexGrid} className="grid-line" /> : <rect width={size.width} height={size.height} fill="url(#grid)" />)}
           <path d={cellsPath(map.walls)} className="walls" />
+          {!!map.edges?.length && <path d={edgesPath(map.edges)} className="thin-walls" />}
+          {edging && <path d={edgesPath(edging.edges)} className={`thin-walls drawing ${edging.on ? '' : 'removing'}`} />}
           {map.drawings.map((d) => <Shape key={d.id} d={d} onClick={tool === 'erase' && canErase(d) ? () => run(() => api('DELETE', `${base}/maps/${map.id}/drawings/${d.id}`)) : undefined} />)}
           {sketch && <Shape d={{ kind: shape, points: sketch, color }} />}
           {map.areas.filter((a) => a.cells.length).map((a) => {
@@ -698,7 +729,8 @@ function MapForm({ base, map, parentId, first, tracks: allTracks = [], onDone }:
                 const created = await api('POST', `${base}/maps`, { ...fields, name: name.trim() || file.name.replace(/\.[^.]+$/, ''), cols: read.cols, rows: read.rows, gridType: 'square', view: 'flat', backgroundUrl: background, gridShown: !background, parentId: nested ? parentId : null });
                 made = created.id;
                 if (read.walls.length) await api('POST', `${base}/maps/${created.id}/cells`, { layer: 'walls', cells: read.walls.map((k) => k.split(',').map(Number)), on: true });
-                setImported(`${read.cols} by ${read.rows} cells, ${read.walls.length} wall cells.${read.thin ? ` ${read.thin} stretches of thin wall have floor on both sides and could not be shown: draw those with the Wall tool where they matter.` : ''}${read.doors ? ` The file marks ${read.doors} ${read.doors === 1 ? 'door' : 'doors'}; doorways are left open.` : ''}`);
+                if (read.edges.length) await api('POST', `${base}/maps/${created.id}/edges`, { edges: read.edges, on: true });
+                setImported(`${read.cols} by ${read.rows} cells, ${read.walls.length} wall cells.${read.thin ? ` ${read.thin} stretches of thin wall, with floor on both sides, were drawn along the cell edges.` : ''}${read.doors ? ` The file marks ${read.doors} ${read.doors === 1 ? 'door' : 'doors'}; doorways are left open.` : ''}`);
               }).then((ok) => { if (ok) setImportedId(made); });
             }} />
           </label>

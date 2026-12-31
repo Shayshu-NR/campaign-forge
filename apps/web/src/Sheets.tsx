@@ -359,7 +359,7 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
         <div className="row">
           <label>Who can see it
             <select value={entity.visibility} onChange={(e) => save.run(() => api('PATCH', url, { visibility: e.target.value }))}>
-              <option value="gm">Only game masters</option>
+              <option value="gm">{entity.sharedWith?.length ? 'Game masters and the players ticked' : 'Only game masters'}</option>
               <option value="party">Everyone in the campaign</option>
             </select>
           </label>
@@ -370,6 +370,22 @@ export function Sheet({ entity, snap, base, onGone, onMissing, onAim }: { entity
             </select>
           </label>
         </div>
+      )}
+      {isGm && entity.visibility === 'gm' && snap.members.some((m) => m.role === 'player') && (
+        <fieldset className="share-with">
+          <legend>Also show it to</legend>
+          <div className="row">
+            {snap.members.filter((m) => m.role === 'player').map((m) => {
+              const shown = entity.sharedWith?.includes(m.userId) ?? false;
+              return (
+                <label key={m.userId} className="check">
+                  <input type="checkbox" checked={shown} onChange={() => save.run(() => api('PATCH', url, { sharedWith: shown ? (entity.sharedWith ?? []).filter((u) => u !== m.userId) : [...(entity.sharedWith ?? []), m.userId] }))} />{m.username}
+                </label>
+              );
+            })}
+          </div>
+          <p className="muted">A handout or a secret for some players only. They can read it but not change it, and never see your secret fields.</p>
+        </fieldset>
       )}
       {template && (
         <TypedFields template={template} values={values} derived={entity.data} onChange={setValues} readOnly={!canEdit} entities={snap.entities} campaignId={snap.campaign.id}
@@ -451,7 +467,7 @@ export function Sheets({ snap, base, sub }: PanelProps) {
               {list.map((e) => (
                 <li key={e.id}>
                   <button aria-current={e.id === selected && !editingTemplates} onClick={() => { setSelected(e.id); setEditingTemplates(false); }}>
-                    {e.name}{e.visibility === 'gm' && <span className="tag">GM only</span>}
+                    {e.name}{e.visibility === 'gm' && (snap.role === 'gm') && <span className="tag">{e.sharedWith?.length ? `Shown to ${e.sharedWith.length}` : 'GM only'}</span>}{e.visibility === 'gm' && !(snap.role === 'gm') && <span className="tag">For you</span>}
                   </button>
                 </li>
               ))}
