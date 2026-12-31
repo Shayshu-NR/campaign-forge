@@ -224,7 +224,7 @@ Game masters also get a **Build** button. It unfolds the tools for making a map 
 Everything said and rolled appears in the log for everyone.
 
 - Type a message and press Send.
-- \`/r 2d6+3\` rolls dice. The buttons d4 to d100 roll one die.
+- \`/r 2d6+3\` rolls dice. The buttons d4 to d100 roll one die. Dice tumble across the corner of the map; turn that off on your account page.
 - \`!name\` runs a command that a script provides. Try \`!tour\` here.
 
 ## The party
@@ -299,7 +299,7 @@ A sheet is anything worth writing down: a character, a monster, an item, a place
 
 ## Who can see a sheet
 
-Each sheet is for game masters only or for the whole party, and can have an owner. The owner can edit it and move its tokens. Game masters also get private fields and notes on every sheet that players never see.
+Each sheet is for game masters only or for the whole party, and can have an owner. A hidden sheet can also be shown to chosen players: tick their names under **Also show it to**. They can read it but not change it. The owner can edit it and move its tokens. Game masters also get private fields and notes on every sheet that players never see.
 
 ## Templates
 
@@ -470,7 +470,7 @@ The list down the side of the Settings page jumps to each section: the campaign'
 
 ## Themes
 
-Your account page has light, dark and medieval themes, and you can upload your own.
+**Your account and theme**, under your name in the top bar, changes how the site looks for you alone. Medieval is the default, Candlelight is its dark twin, and Light and Dark are plain. You can also upload your own; \`docs/themes.md\` shows the format.
 
 ## Files, keys and the command line
 

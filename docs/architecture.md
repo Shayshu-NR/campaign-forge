@@ -68,9 +68,9 @@ Four properties follow from this shape:
 
 | Thing | Players see it when |
 |---|---|
-| Sheet | `visibility` is `party`. `gmData` is always removed. Notes and backlinks follow the sheet. |
+| Sheet | `visibility` is `party`, or a game master has shown it to them by name. `gmData` is always removed. Notes and backlinks follow the sheet. |
 | Map | It is the active map. |
-| Walls | Fog is off, or the wall's cell has been revealed or explored. |
+| Walls | Fog is off, or the wall's cell has been revealed or explored. A thin wall shows when a cell beside it does. |
 | Token | It is on the active map, not hidden, and on a cell the party can see: revealed (fog), or in line of sight (vision). |
 | What the party sees | With vision on: every cell in line of sight of a token whose sheet a player owns. Vision is shared by the party. On a dark map a cell must also be lit by a token's light, or be within the viewer's darkvision. Seen cells stay explored. |
 | Combatant | It is not marked hidden. A hidden combatant's turn shows as nobody's turn. |
@@ -79,7 +79,8 @@ Four properties follow from this shape:
 | Scripts | Their own. Game masters' scripts and script errors, never. |
 | Undo history, replay, webhooks, sync | Never. |
 
-Players can edit sheets they own (including notes), move tokens linked to sheets they own, draw
+Players can edit sheets they own (including notes), move tokens linked to sheets they own (not
+through walls), draw
 on the map, roll, chat, answer session invitations, end their own turn, and write scripts.
 Spectators can only watch.
 
@@ -147,7 +148,6 @@ The original roadmap is done. Ideas that have come up while building it:
 
 - Email, for password resets and session reminders
 - Calendar feeds (iCal) for sessions
-- Audio: shared music and ambience
 - Per-token vision for each player, instead of vision shared by the party
 - Packs for more game systems, and a pack format for sheet templates and scripts together
-- Importers for maps and characters from other tabletops
+- Importers for characters from other tabletops

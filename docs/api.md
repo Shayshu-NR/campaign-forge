@@ -142,8 +142,8 @@ missing `left` or `right` mirrors the other. The server stores this; the browser
 so a move is still one `token.moved` event.
 
 A map's `tiles` is an object from `"x,y"` to a tile id. A tile that blocks sight behaves like a
-wall for vision; one that blocks movement stops players moving a token onto it (game masters can
-put tokens anywhere). Players are only sent the tiles and walls in cells they have uncovered.
+wall for vision; one that blocks movement stops players moving a token onto it. Players cannot
+move a token through a wall of either kind; game masters can put tokens anywhere. Players are only sent the tiles and walls in cells they have uncovered.
 
 An area's `actions` are `[{ on: "enter" | "leave" | "click", do, value?, once? }]`, run in order
 with game master authority. `do` is one of `message` and `whisper` (text for the log, or for the

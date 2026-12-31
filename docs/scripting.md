@@ -88,7 +88,7 @@ The full signatures are in [`sdk/campaign-forge.d.ts`](../sdk/campaign-forge.d.t
 | `roll(expr, options?)` | Rolls and logs. Options: `label`, `secret`, `silent`, `entityId`, `vars` |
 | `chat` | `send(text)`, `whisperGm(text)` |
 | `entities` | `list(kind?)`, `get(id)`, `find(name)`, `create(input)`, `update(id, patch)`, `remove(id)` |
-| `maps` | `list()`, `get(id)`, `active()`, `create(input)`, `update(id, patch)`, `reveal(id, cells)`, `hide(id, cells)`, `addWalls(id, cells)`, `removeWalls(id, cells)`, `draw(id, drawing)`, `erase(id, drawingId?)`, `distance(id, from, to)`, `lineOfSight(id, from, to)`, `setTiles(id, cells, tileName \| null)`, `areas(id)`, `area(id, name)`, `addArea(id, area)`, `updateArea(id, name, patch)`, `removeArea(id, name)`, `resetArea(id, name)`, `clickArea(id, name)`, `remove(id)` |
+| `maps` | `list()`, `get(id)`, `active()`, `create(input)`, `update(id, patch)`, `reveal(id, cells)`, `hide(id, cells)`, `addWalls(id, cells)`, `removeWalls(id, cells)`, `addThinWalls(id, edges)`, `removeThinWalls(id, edges)`, `draw(id, drawing)`, `erase(id, drawingId?)`, `distance(id, from, to)`, `lineOfSight(id, from, to)`, `setTiles(id, cells, tileName \| null)`, `areas(id)`, `area(id, name)`, `addArea(id, area)`, `updateArea(id, name, patch)`, `removeArea(id, name)`, `resetArea(id, name)`, `clickArea(id, name)`, `remove(id)` |
 | `tiles` | `list()`: the campaign's tile set |
 | `area(name, { enter?, leave?, click? })` | Runs a handler when a token walks into or out of the area with that name, or someone clicks it |
 | `tokens` | `list(mapId?)`, `get(id)`, `at(mapId, x, y)`, `create(input)`, `update(id, patch)`, `move(id, x, y)`, `remove(id)` |

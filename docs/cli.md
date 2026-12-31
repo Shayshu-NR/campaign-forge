@@ -46,7 +46,7 @@ stopped by a clash.
 campaign.json                    name, system, calendar, game time, the map on the table
 entities/<kind>/<name>.json      a sheet: fields (data), secrets (gmData), owner, visibility
 entities/<kind>/<name>.md        its notes
-maps/<name>.json                 a map: size, grid, walls, fog, drawings, and its tokens
+maps/<name>.json                 a map: size, grid, walls, tiles, areas, fog, drawings, and its tokens
 scripts/<name>.ts                a game master script
 scripts/<name>.json              its name and whether it is on
 scripts/tsconfig.json            yours to edit: makes editors check scripts against the script API
